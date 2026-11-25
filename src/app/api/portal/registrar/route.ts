@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { telefono10, verificarCodigo, whatsappCodigosActivo } from "@/lib/portal-codigos";
 
 /**
  * Self-registration for customers.
@@ -9,7 +10,8 @@ import { createClient } from "@supabase/supabase-js";
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { name, phone, email, password } = body;
+    const { name, email, password, code } = body;
+    let phone: string = typeof body.phone === "string" ? body.phone : "";
 
     if (!name || !name.trim()) {
       return NextResponse.json({ error: "Escribe tu nombre" }, { status: 400 });
@@ -27,6 +29,17 @@ export async function POST(request: Request) {
       auth: { autoRefreshToken: false, persistSession: false },
     });
 
+    // Con códigos por WhatsApp activos: el teléfono se guarda a 10 dígitos
+    // y hay que comprobar el código antes de crear la cuenta.
+    const conCodigo = whatsappCodigosActivo();
+    if (conCodigo) {
+      const limpio = telefono10(phone);
+      if (!limpio) {
+        return NextResponse.json({ error: "Escribe tu número de WhatsApp a 10 dígitos" }, { status: 400 });
+      }
+      phone = limpio;
+    }
+
     // Check if phone already registered
     const { data: existing } = await supabase
       .from("customer_profiles")
@@ -39,6 +52,13 @@ export async function POST(request: Request) {
         { error: "Ya existe una cuenta con ese teléfono. Intenta entrar o recuperar tu contraseña." },
         { status: 400 }
       );
+    }
+
+    if (conCodigo) {
+      const verificacion = await verificarCodigo(supabase, phone, "registro", code);
+      if (!verificacion.ok) {
+        return NextResponse.json({ error: verificacion.error }, { status: verificacion.status });
+      }
     }
 
     // Generate 4-digit PIN

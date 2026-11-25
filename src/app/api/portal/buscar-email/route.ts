@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { telefono10 } from "@/lib/portal-codigos";
 
 /**
  * Lookup the auth email for a customer by phone or real email.
@@ -34,6 +35,17 @@ export async function POST(request: Request) {
         .eq("phone", phone.trim())
         .maybeSingle();
       profile = data;
+
+      // Si lo escribió con espacios, guiones o lada (+52), buscarlo también a 10 dígitos.
+      const limpio = telefono10(phone);
+      if (!profile && limpio && limpio !== phone.trim()) {
+        const { data: porLimpio } = await supabase
+          .from("customer_profiles")
+          .select("id, customer_id, email")
+          .eq("phone", limpio)
+          .maybeSingle();
+        profile = porLimpio;
+      }
     }
 
     if (!profile && email && email.trim()) {

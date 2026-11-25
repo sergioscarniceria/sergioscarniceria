@@ -492,6 +492,9 @@ export default function ClientePage() {
   const [newCardData, setNewCardData] = useState<{ name: string; phone: string; email: string; password: string; pin?: string; customerId: string } | null>(null);
   const [forgotPhone, setForgotPhone] = useState("");
   const [forgotNewPass, setForgotNewPass] = useState("");
+  // Código de verificación por WhatsApp (crear cuenta / recuperar contraseña)
+  const [codeStep, setCodeStep] = useState<null | "registro" | "recuperar">(null);
+  const [otpCode, setOtpCode] = useState("");
   const [showPassword, setShowPassword] = useState(false);
 
   const [products, setProducts] = useState<Product[]>([]);
@@ -817,8 +820,87 @@ export default function ClientePage() {
     setSaving(false);
   }
 
+  // Pantalla para escribir el código que llegó por WhatsApp.
+  function renderCodigo(tel: string, confirmLabel: string, savingLabel: string, onConfirm: () => void) {
+    return (
+      <>
+        <div style={{ marginBottom: 12, fontSize: 14, color: COLORS.muted, lineHeight: 1.5 }}>
+          Te mandamos un c&oacute;digo de 6 d&iacute;gitos por WhatsApp al <b>{tel.trim()}</b>. Escr&iacute;belo aqu&iacute;.
+        </div>
+        <input
+          placeholder="C&oacute;digo"
+          value={otpCode}
+          onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+          onKeyDown={(e) => e.key === "Enter" && onConfirm()}
+          style={{ ...inputStyle, textAlign: "center", letterSpacing: 8, fontSize: 24, fontWeight: 800 }}
+          type="tel"
+          inputMode="numeric"
+          maxLength={6}
+          autoComplete="one-time-code"
+          autoFocus
+        />
+        <button
+          onClick={onConfirm}
+          disabled={saving}
+          style={{ ...primaryButtonStyle, width: "100%", opacity: saving ? 0.65 : 1 }}
+        >
+          {saving ? savingLabel : confirmLabel}
+        </button>
+        <div style={{ display: "flex", justifyContent: "space-between", gap: 12, marginTop: 14 }}>
+          <button
+            onClick={() => { setCodeStep(null); setOtpCode(""); setLoginError(""); setLoginSuccess(""); }}
+            type="button"
+            style={{ background: "none", border: "none", color: COLORS.primary, fontSize: 14, fontWeight: 600, cursor: "pointer", padding: 0 }}
+          >
+            &larr; Cambiar n&uacute;mero
+          </button>
+          <button
+            onClick={reenviarCodigo}
+            disabled={saving}
+            type="button"
+            style={{ background: "none", border: "none", color: COLORS.primary, fontSize: 14, fontWeight: 600, cursor: "pointer", padding: 0, textDecoration: "underline" }}
+          >
+            Reenviar c&oacute;digo
+          </button>
+        </div>
+      </>
+    );
+  }
+
+  // Pide al servidor que mande el código por WhatsApp.
+  // "disabled" = los códigos no están activos y se sigue con el flujo de siempre.
+  async function pedirCodigo(purpose: "registro" | "recuperar", tel: string): Promise<"sent" | "disabled" | "error"> {
+    try {
+      const res = await fetch("/api/portal/enviar-codigo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: tel.trim(), purpose }),
+      });
+      const result = await res.json();
+      if (!res.ok || !result.success) {
+        setLoginError(result.error || "No se pudo mandar el código");
+        return "error";
+      }
+      return result.disabled ? "disabled" : "sent";
+    } catch {
+      setLoginError("Error de conexión. Intenta de nuevo.");
+      return "error";
+    }
+  }
+
+  async function reenviarCodigo() {
+    if (!codeStep || saving) return;
+    setLoginError("");
+    setLoginSuccess("");
+    setSaving(true);
+    const estado = await pedirCodigo(codeStep, codeStep === "registro" ? phone : forgotPhone);
+    if (estado === "sent") setLoginSuccess("Te mandamos un código nuevo por WhatsApp.");
+    setSaving(false);
+  }
+
   async function register() {
     setLoginError("");
+    setLoginSuccess("");
     if (!name || !phone || !password) {
       setLoginError("Llena tu nombre, teléfono y contraseña");
       return;
@@ -830,12 +912,35 @@ export default function ClientePage() {
 
     setSaving(true);
 
+    // Paso 1: mandar el código por WhatsApp y esperar a que lo escriba.
+    if (codeStep !== "registro") {
+      const estado = await pedirCodigo("registro", phone);
+      if (estado === "error") { setSaving(false); return; }
+      if (estado === "sent") {
+        setOtpCode("");
+        setCodeStep("registro");
+        setSaving(false);
+        return;
+      }
+      // "disabled": sigue directo a crear la cuenta, como antes.
+    } else if (otpCode.length !== 6) {
+      setLoginError("Escribe el código de 6 dígitos que te llegó por WhatsApp");
+      setSaving(false);
+      return;
+    }
+
     try {
       // 1. Create account via server API (admin, auto-confirmed)
       const res = await fetch("/api/portal/registrar", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim(), phone: phone.trim(), email: email.trim() || null, password }),
+        body: JSON.stringify({
+          name: name.trim(),
+          phone: phone.trim(),
+          email: email.trim() || null,
+          password,
+          code: codeStep === "registro" ? otpCode : undefined,
+        }),
       });
       const result = await res.json();
 
@@ -844,6 +949,9 @@ export default function ClientePage() {
         setSaving(false);
         return;
       }
+
+      setCodeStep(null);
+      setOtpCode("");
 
       // 2. Auto-login immediately
       const { error: signInError } = await supabase.auth.signInWithPassword({
@@ -881,11 +989,33 @@ export default function ClientePage() {
     }
 
     setSaving(true);
+
+    // Paso 1: mandar el código por WhatsApp y esperar a que lo escriba.
+    if (codeStep !== "recuperar") {
+      const estado = await pedirCodigo("recuperar", forgotPhone);
+      if (estado === "error") { setSaving(false); return; }
+      if (estado === "sent") {
+        setOtpCode("");
+        setCodeStep("recuperar");
+        setSaving(false);
+        return;
+      }
+      // "disabled": sigue directo, como antes.
+    } else if (otpCode.length !== 6) {
+      setLoginError("Escribe el código de 6 dígitos que te llegó por WhatsApp");
+      setSaving(false);
+      return;
+    }
+
     try {
       const res = await fetch("/api/portal/reset-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone: forgotPhone.trim(), new_password: forgotNewPass }),
+        body: JSON.stringify({
+          phone: forgotPhone.trim(),
+          new_password: forgotNewPass,
+          code: codeStep === "recuperar" ? otpCode : undefined,
+        }),
       });
       const result = await res.json();
 
@@ -898,6 +1028,8 @@ export default function ClientePage() {
       setLoginSuccess(`Listo, ${result.name || ""}. Tu contraseña fue cambiada. Ya puedes entrar.`);
       setForgotPhone("");
       setForgotNewPass("");
+      setCodeStep(null);
+      setOtpCode("");
       setTimeout(() => { setMode("login"); setLoginSuccess(""); }, 3000);
     } catch {
       setLoginError("Error de conexión");
@@ -1609,7 +1741,7 @@ export default function ClientePage() {
             {/* Tabs: PIN / Crear cuenta */}
             <div style={{ marginBottom: 22, display: "flex", gap: 8, flexWrap: "wrap" }}>
               <button
-                onClick={() => { setMode("login"); setLoginError(""); setLoginSuccess(""); }}
+                onClick={() => { setMode("login"); setLoginError(""); setLoginSuccess(""); setCodeStep(null); setOtpCode(""); }}
                 style={{
                   ...switchButtonStyle,
                   background: mode === "login" ? COLORS.primary : "#efe8df",
@@ -1620,7 +1752,7 @@ export default function ClientePage() {
                 Entrar con PIN
               </button>
               <button
-                onClick={() => { setMode("register"); setLoginError(""); setLoginSuccess(""); }}
+                onClick={() => { setMode("register"); setLoginError(""); setLoginSuccess(""); setCodeStep(null); setOtpCode(""); }}
                 style={{
                   ...switchButtonStyle,
                   background: mode === "register" ? COLORS.primary : "#efe8df",
@@ -1631,7 +1763,7 @@ export default function ClientePage() {
                 Crear cuenta
               </button>
               <button
-                onClick={() => { setMode("password"); setLoginError(""); setLoginSuccess(""); }}
+                onClick={() => { setMode("password"); setLoginError(""); setLoginSuccess(""); setCodeStep(null); setOtpCode(""); }}
                 style={{
                   ...switchButtonStyle,
                   background: mode === "password" ? COLORS.primary : "#efe8df",
@@ -1692,6 +1824,9 @@ export default function ClientePage() {
                 </div>
               </>
             ) : mode === "register" ? (
+              codeStep === "registro" ? (
+                renderCodigo(phone, "Confirmar y crear mi cuenta", "Creando tu cuenta...", register)
+              ) : (
               /* ── Registro simplificado ── */
               <>
                 <input
@@ -1706,13 +1841,6 @@ export default function ClientePage() {
                   onChange={(e) => setPhone(e.target.value)}
                   style={inputStyle}
                   type="tel"
-                />
-                <input
-                  placeholder="Correo electr&oacute;nico (opcional)"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  style={inputStyle}
-                  type="email"
                 />
                 <div style={{ position: "relative" }}>
                   <input
@@ -1731,12 +1859,13 @@ export default function ClientePage() {
                   disabled={saving}
                   style={{ ...primaryButtonStyle, width: "100%", opacity: saving ? 0.65 : 1 }}
                 >
-                  {saving ? "Creando tu cuenta..." : "Crear mi cuenta"}
+                  {saving ? "Un momento..." : "Crear mi cuenta"}
                 </button>
                 <div style={{ fontSize: 12, color: COLORS.muted, textAlign: "center", marginTop: 10 }}>
-                  Al crear tu cuenta recibes un PIN de 4 d&iacute;gitos para entrar f&aacute;cil
+                  Te mandamos un c&oacute;digo por WhatsApp para confirmar tu n&uacute;mero
                 </div>
               </>
+              )
             ) : mode === "password" ? (
               /* ── Login clásico con contraseña ── */
               <>
@@ -1807,7 +1936,7 @@ export default function ClientePage() {
                 </button>
 
                 <button
-                  onClick={() => { setMode("forgot"); setLoginError(""); setLoginSuccess(""); }}
+                  onClick={() => { setMode("forgot"); setLoginError(""); setLoginSuccess(""); setCodeStep(null); setOtpCode(""); }}
                   style={{
                     background: "none", border: "none", color: COLORS.primary,
                     fontSize: 14, fontWeight: 600, cursor: "pointer",
@@ -1818,11 +1947,13 @@ export default function ClientePage() {
                   &iquest;Olvidaste tu contrase&ntilde;a?
                 </button>
               </>
+            ) : codeStep === "recuperar" ? (
+              renderCodigo(forgotPhone, "Confirmar y cambiar contrase\u00f1a", "Cambiando...", resetPassword)
             ) : (
               /* ── Forgot password mode ── */
               <>
                 <div style={{ marginBottom: 16, fontSize: 14, color: COLORS.muted, lineHeight: 1.5 }}>
-                  Escribe tu n&uacute;mero de tel&eacute;fono y tu nueva contrase&ntilde;a.
+                  Escribe tu n&uacute;mero de tel&eacute;fono y tu nueva contrase&ntilde;a. Te mandamos un c&oacute;digo por WhatsApp para confirmar que eres t&uacute;.
                 </div>
                 <input
                   placeholder="Tu n&uacute;mero de tel&eacute;fono"
@@ -1851,7 +1982,7 @@ export default function ClientePage() {
                   {saving ? "Cambiando..." : "Cambiar contrase&ntilde;a"}
                 </button>
                 <button
-                  onClick={() => { setMode("login"); setLoginError(""); setLoginSuccess(""); }}
+                  onClick={() => { setMode("login"); setLoginError(""); setLoginSuccess(""); setCodeStep(null); setOtpCode(""); }}
                   style={{
                     background: "none", border: "none", color: COLORS.primary,
                     fontSize: 14, fontWeight: 600, cursor: "pointer",

@@ -355,6 +355,29 @@ export default function AdminClientesPage() {
       return;
     }
 
+    // Si cambió el teléfono, actualizar también el acceso al portal del cliente
+    // (es el número con el que entra y recupera su contraseña).
+    let avisoPortal = "";
+    const telAnterior = customers.find((c) => c.id === editingCustomer.id)?.phone?.trim() || "";
+    const telNuevo = editingCustomer.phone?.trim() || "";
+    if (telNuevo && telNuevo !== telAnterior) {
+      try {
+        const res = await fetch("/api/portal/cambiar-telefono", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ customer_id: editingCustomer.id, phone: telNuevo, secret: getAdminSecret() }),
+        });
+        const result = await res.json();
+        if (!res.ok || !result.success) {
+          avisoPortal = `\n\nOJO: el acceso al portal NO se cambió: ${result.error || "error"}. El cliente sigue entrando con su número anterior.`;
+        } else if (result.tiene_portal) {
+          avisoPortal = "\n\nSu acceso al portal ya quedó con el número nuevo.";
+        }
+      } catch {
+        avisoPortal = "\n\nOJO: no se pudo actualizar el acceso al portal. Intenta guardar de nuevo.";
+      }
+    }
+
     setCustomers((prev) =>
       prev.map((c) =>
         c.id === editingCustomer.id
@@ -372,7 +395,7 @@ export default function AdminClientesPage() {
 
     setSavingEdit(false);
     setEditingCustomer(null);
-    alert("Cliente actualizado");
+    alert("Cliente actualizado" + avisoPortal);
   }
 
   const filtered = useMemo(() => {
