@@ -16,14 +16,17 @@ const MAX_INTENTOS = 5;
 const MAX_ENVIOS_POR_HORA = 5;
 const SEGUNDOS_ENTRE_ENVIOS = 60;
 
-export function whatsappCodigosActivo(): boolean {
+export function twilioConfigurado(): boolean {
   return (
-    process.env.WHATSAPP_CODIGOS_ACTIVO === "1" &&
     Boolean(process.env.TWILIO_ACCOUNT_SID) &&
     Boolean(process.env.TWILIO_AUTH_TOKEN) &&
     Boolean(process.env.TWILIO_WHATSAPP_FROM) &&
     Boolean(process.env.TWILIO_CONTENT_SID_CODIGO)
   );
+}
+
+export function whatsappCodigosActivo(): boolean {
+  return process.env.WHATSAPP_CODIGOS_ACTIVO === "1" && twilioConfigurado();
 }
 
 /** Deja el teléfono en 10 dígitos (México). Devuelve null si no es válido. */

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { enviarCodigo, telefono10, whatsappCodigosActivo } from "@/lib/portal-codigos";
+import { enviarCodigo, telefono10, twilioConfigurado, whatsappCodigosActivo } from "@/lib/portal-codigos";
 
 /**
  * Manda un código de 6 dígitos por WhatsApp para crear cuenta o recuperar contraseña.
@@ -16,8 +16,18 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Solicitud inválida" }, { status: 400 });
     }
 
-    if (!whatsappCodigosActivo()) {
+    // Prueba del administrador: manda el código aunque el interruptor siga apagado,
+    // para verificar el envío antes de encenderlo para los clientes.
+    const esPruebaAdmin =
+      body?.prueba_admin === true &&
+      [process.env.ADMIN_SECRET, process.env.NEXT_PUBLIC_ADMIN_SECRET].filter(Boolean).includes(body?.secret || "");
+
+    if (!whatsappCodigosActivo() && !esPruebaAdmin) {
       return NextResponse.json({ success: true, disabled: true });
+    }
+
+    if (esPruebaAdmin && !twilioConfigurado()) {
+      return NextResponse.json({ error: "Faltan los datos de Twilio en el servidor" }, { status: 500 });
     }
 
     const phone = telefono10(body?.phone);
@@ -38,7 +48,7 @@ export async function POST(request: Request) {
       .limit(1);
     const tieneCuenta = Boolean(perfiles && perfiles.length > 0);
 
-    if (purpose === "registro" && tieneCuenta) {
+    if (purpose === "registro" && tieneCuenta && !esPruebaAdmin) {
       return NextResponse.json(
         { error: "Ya existe una cuenta con ese teléfono. Entra con tu contraseña o usa \"¿Olvidaste tu contraseña?\"." },
         { status: 400 }
