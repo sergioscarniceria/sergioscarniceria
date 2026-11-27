@@ -49,7 +49,7 @@ type OrderRow = {
   order_items: OrderItemRow[];
 };
 
-type Zona = "recoger" | "ezequiel" | "tequisquiapan" | "sanjuan" | "cadereyta";
+type Zona = "recoger" | "ezequiel" | "tequisquiapan" | "sanjuan" | "cadereyta" | "queretaro";
 type Pago = "tienda" | "transferencia" | "mercadopago";
 
 const C = {
@@ -80,12 +80,16 @@ const ZONAS: { id: Zona; label: string }[] = [
   { id: "tequisquiapan", label: "A domicilio · Tequisquiapan" },
   { id: "sanjuan", label: "A domicilio · San Juan del Río" },
   { id: "cadereyta", label: "A domicilio · Cadereyta" },
+  { id: "queretaro", label: "A domicilio · Querétaro (martes y jueves)" },
 ];
+
+// Rutas foráneas: solo salen con el pedido pagado antes.
+const PREPAGO = new Set<Zona>(["tequisquiapan", "sanjuan", "cadereyta", "queretaro"]);
 
 const PAGOS: { id: Pago; label: string; sub: string }[] = [
   { id: "tienda", label: "Al recoger o recibir", sub: "Efectivo o tarjeta" },
   { id: "transferencia", label: "Transferencia", sub: "Te mandamos los datos por WhatsApp" },
-  { id: "mercadopago", label: "Mercado Pago", sub: "Te mandamos el link con el total exacto" },
+  { id: "mercadopago", label: "Pagar ahora con tarjeta", sub: "Mercado Pago · se cobra el aproximado y la diferencia del peso se ajusta al entregar" },
 ];
 
 const PAQUETES: { id: string; nombre: string; para: string; items: { p: string; q: number }[] }[] = [
@@ -187,6 +191,20 @@ function planEntrega(zona: Zona): Plan {
   manana.setDate(manana.getDate() + 1);
   const diaManana = DIAS[manana.getDay()];
   const antesDeAbrir = min < APERTURA;
+
+  if (zona === "queretaro") {
+    const esRuta = (d: Date) => d.getDay() === 2 || d.getDay() === 4;
+    let dia = new Date(ahora);
+    if (!(esRuta(dia) && min < 12 * 60)) {
+      dia = new Date(ahora);
+      do {
+        dia.setDate(dia.getDate() + 1);
+      } while (!esRuta(dia));
+    }
+    const hoyRuta = fechaISO(dia) === fechaISO(ahora);
+    const cuando = hoyRuta ? "hoy" : `el ${DIAS[dia.getDay()]} ${dia.getDate()}`;
+    return { fecha: fechaISO(dia), hoy: hoyRuta, titulo: `Llega ${cuando} entre 12:00 pm y 9:00 pm`, detalle: "Ruta a Querétaro: martes y jueves", tarde: false };
+  }
 
   if (zona === "tequisquiapan" || zona === "sanjuan" || zona === "cadereyta") {
     if (min < 12 * 60) {
@@ -538,6 +556,7 @@ export default function PedirPage() {
     const partesNota = [
       "🛒 Pedido de la tienda en línea",
       `Pago: ${pagoLabel}`,
+      PREPAGO.has(zona) ? "⚠ PAGO ANTICIPADO OBLIGATORIO: no sale a ruta sin pago confirmado" : "",
       `Entrega: ${plan.titulo}`,
       preparaciones.length ? `Preparación: ${preparaciones.join(" · ")}` : "",
       regalo && regaloProd ? `🎁 REGALO ${n === 0 ? "PRIMER PEDIDO" : "LEALTAD"}: ½ kg de ${REGALO.producto} SIN COSTO` : "",
@@ -605,6 +624,25 @@ export default function PedirPage() {
       return;
     }
 
+    if (pago === "mercadopago") {
+      try {
+        const res = await fetch("/api/mp/create-preference", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ order_id: order.id }),
+        });
+        const r = await res.json();
+        if (res.ok && r.init_point) {
+          setCart([]);
+          window.location.href = r.init_point;
+          return;
+        }
+      } catch {
+        /* abajo avisamos */
+      }
+      setError("Tu pedido quedó registrado, pero no pudimos abrir el pago. Te mandamos el link por WhatsApp.");
+    }
+
     setUltimo({ plan, regalo: Boolean(regalo && regaloProd), nombre: nombreCliente || nombre });
     setCart([]);
     setNotas("");
@@ -625,6 +663,12 @@ export default function PedirPage() {
 
   const tienda = estadoTienda();
   const planActual = planEntrega(zona);
+  const prepago = PREPAGO.has(zona);
+  const pagosZona = prepago ? PAGOS.filter((x) => x.id !== "tienda") : PAGOS;
+
+  useEffect(() => {
+    if (PREPAGO.has(zona) && pago === "tienda") setPago("mercadopago");
+  }, [zona, pago]);
 
   // ───────────────────────── UI ─────────────────────────
 
@@ -743,7 +787,12 @@ export default function PedirPage() {
 
                 <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   <div style={{ fontWeight: 800, fontSize: 17 }}>¿Cómo pagas?</div>
-                  {PAGOS.map((x) => (
+                  {prepago && (
+                    <div style={{ background: C.amberSoft, border: `1px solid ${C.amberLine}`, borderRadius: 14, padding: "10px 14px", fontSize: 13, color: C.amberText, fontWeight: 600 }}>
+                      Los envíos fuera de Ezequiel Montes salen solo con el pedido pagado antes.
+                    </div>
+                  )}
+                  {pagosZona.map((x) => (
                     <button key={x.id} onClick={() => setPago(x.id)} style={{ ...chip(pago === x.id), minHeight: 58, borderRadius: 14, textAlign: "left", padding: "8px 14px", display: "flex", flexDirection: "column", justifyContent: "center" }}>
                       <span style={{ fontWeight: 700 }}>{x.label}</span>
                       <span style={{ fontSize: 12, color: C.muted, fontWeight: 400 }}>{x.sub}</span>
@@ -801,7 +850,7 @@ export default function PedirPage() {
               {vista === "carrito" ? (
                 cart.length > 0 && (
                   <button onClick={confirmar} disabled={enviando} style={{ ...btnPrimario, opacity: enviando ? 0.6 : 1 }}>
-                    {enviando ? "Enviando tu pedido…" : `Confirmar pedido · ${dinero(totalCarrito)}`}
+                    {enviando ? "Enviando tu pedido…" : pago === "mercadopago" ? `Pagar y confirmar · ${dinero(totalCarrito)}` : `Confirmar pedido · ${dinero(totalCarrito)}`}
                   </button>
                 )
               ) : (
@@ -994,7 +1043,7 @@ function Inicio(props: InicioProps) {
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
                 <h2 style={h2}>Para este fin de semana</h2>
-                <span style={{ fontSize: 13, color: C.muted }}>Paquetes listos</span>
+                <span style={{ fontSize: 13, color: C.muted }}>A precio de hoy</span>
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10 }}>
                 {paquetes.map((pq) => (
@@ -1002,9 +1051,17 @@ function Inicio(props: InicioProps) {
                     <Foto p={prod(pq.items[0].p)} alto={90} />
                     <div style={{ padding: 10, display: "flex", flexDirection: "column", gap: 2, flex: 1 }}>
                       <div style={{ fontWeight: 800, fontSize: 14 }}>{pq.nombre}</div>
-                      <div style={{ fontSize: 12, color: C.muted, flex: 1 }}>{pq.para}</div>
+                      <div style={{ fontSize: 12, color: C.muted, flex: 1, lineHeight: 1.45 }}>
+                        {pq.items.map((i) => {
+                          const pr = prod(i.p);
+                          const fijoPq = pr ? esFijo(pr) : false;
+                          return (
+                            <div key={i.p}>{fijoPq ? `${i.q} pza` : kgTexto(i.q)} {i.p.toLowerCase()} · {pr ? dinero(Number((precio(pr) * i.q).toFixed(2))) : ""}</div>
+                          );
+                        })}
+                      </div>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 6 }}>
-                        <span style={{ fontWeight: 800, fontSize: 15 }}>{dinero(Math.round(pq.total))}</span>
+                        <span style={{ fontWeight: 800, fontSize: 15 }}>{dinero(Number(pq.total.toFixed(2)))}</span>
                         <button aria-label={`Agregar ${pq.nombre}`} onClick={() => { onAgregarPaquete(pq); avisar(pq.id); }} style={{ minWidth: 44, height: 44, borderRadius: 22, border: 0, background: agregado === pq.id ? C.green : C.primary, color: "#fff", fontSize: agregado === pq.id ? 14 : 22, fontWeight: 800, cursor: "pointer", padding: "0 10px" }}>
                           {agregado === pq.id ? "✓" : "+"}
                         </button>
@@ -1045,6 +1102,14 @@ function Inicio(props: InicioProps) {
 function Renglon({ p, precio, onDetalle, onAgregar, agregado }: { p: Product; precio: number; onDetalle: (p: Product) => void; onAgregar: (q: number) => void; agregado: boolean }) {
   const fijo = esFijo(p);
   const agotado = agotadoHoy(p);
+  const [conMonto, setConMonto] = useState(false);
+  const [otro, setOtro] = useState("");
+  const porMonto = (m: number) => {
+    if (!m || m <= 0 || precio <= 0) return;
+    onAgregar(Number((m / precio).toFixed(3)));
+    setConMonto(false);
+    setOtro("");
+  };
   const boton = (label: string, q: number) => (
     <button key={label} disabled={agotado} onClick={() => onAgregar(q)} style={{ flex: 1, minHeight: 40, borderRadius: 20, border: `1px solid ${C.line}`, background: C.soft, fontSize: 13, fontWeight: 700, color: C.text, cursor: agotado ? "not-allowed" : "pointer" }}>{label}</button>
   );
@@ -1063,7 +1128,27 @@ function Renglon({ p, precio, onDetalle, onAgregar, agregado }: { p: Product; pr
         ) : agregado ? (
           <div style={{ fontSize: 13, color: C.green, fontWeight: 800, minHeight: 40, display: "flex", alignItems: "center" }}>✓ Agregado a tu pedido</div>
         ) : (
-          <div style={{ display: "flex", gap: 6 }}>{fijo ? [boton("+1 pieza", 1)] : [boton("½ kg", 0.5), boton("1 kg", 1), boton("2 kg", 2)]}</div>
+          conMonto ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <div style={{ display: "flex", gap: 6 }}>
+                {[100, 200, 300].map((m) => (
+                  <button key={m} onClick={() => porMonto(m)} style={{ flex: 1, minHeight: 40, borderRadius: 20, border: `1px solid ${C.primary}`, background: C.primarySoft, color: C.primary, fontSize: 13, fontWeight: 800, cursor: "pointer" }}>${m}</button>
+                ))}
+              </div>
+              <div style={{ display: "flex", gap: 6 }}>
+                <input value={otro} onChange={(e) => setOtro(e.target.value.replace(/[^\d]/g, "").slice(0, 5))} inputMode="numeric" placeholder="Otro monto $" aria-label="Otro monto en pesos" style={{ flex: 1, minHeight: 40, borderRadius: 20, border: `1px solid ${C.line}`, padding: "0 12px", fontSize: 15, minWidth: 0 }} />
+                <button onClick={() => porMonto(Number(otro))} style={{ minHeight: 40, padding: "0 14px", borderRadius: 20, border: 0, background: C.primary, color: "#fff", fontWeight: 800, cursor: "pointer" }}>Agregar</button>
+                <button onClick={() => setConMonto(false)} aria-label="Cerrar monto" style={{ minHeight: 40, width: 40, borderRadius: 20, border: `1px solid ${C.line}`, background: "#fff", cursor: "pointer" }}>×</button>
+              </div>
+            </div>
+          ) : (
+            <div style={{ display: "flex", gap: 6 }}>
+              {fijo ? [boton("+1 pieza", 1)] : [boton("½ kg", 0.5), boton("1 kg", 1), boton("2 kg", 2)]}
+              {!fijo && (
+                <button onClick={() => setConMonto(true)} aria-label="Pedir por monto en pesos" style={{ flex: 1, minHeight: 40, borderRadius: 20, border: `1px solid ${C.line}`, background: C.soft, fontSize: 13, fontWeight: 800, color: C.text, cursor: "pointer" }}>$ Monto</button>
+              )}
+            </div>
+          )
         )}
       </div>
     </div>
@@ -1264,6 +1349,39 @@ function Listo({ ultimo, zona, onSeguir, onPedidos }: { ultimo: { plan: Plan; re
 function Acceso({ modo, logged, nombre, onCerrar, onSalir, onListo }: { modo: "menu" | "checkout"; logged: boolean; nombre: string; onCerrar: () => void; onSalir: () => void; onListo: (nombre: string) => void }) {
   const supabase = getSupabaseClient();
   const [paso, setPaso] = useState<"datos" | "codigo">("datos");
+  const [tipo, setTipo] = useState<"existente" | "nuevo">("existente");
+  const [misDatos, setMisDatos] = useState<{ cid: string; nombre: string; direccion: string; tel: string } | null>(null);
+  const [guardado, setGuardado] = useState("");
+
+  useEffect(() => {
+    if (!logged) return;
+    (async () => {
+      const { data } = await supabase.auth.getUser();
+      if (!data?.user) return;
+      const { data: perfil } = await supabase.from("customer_profiles").select("customer_id, phone").eq("id", data.user.id).maybeSingle();
+      if (!perfil?.customer_id) return;
+      const { data: cli } = await supabase.from("customers").select("name, address, phone").eq("id", perfil.customer_id).maybeSingle();
+      setMisDatos({ cid: perfil.customer_id, nombre: cli?.name || "", direccion: cli?.address || "", tel: cli?.phone || perfil.phone || "" });
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [logged]);
+
+  async function guardarDatos() {
+    if (!misDatos) return;
+    setErr("");
+    setGuardado("");
+    if (!misDatos.nombre.trim()) {
+      setErr("Escribe tu nombre.");
+      return;
+    }
+    setCargando(true);
+    const { data } = await supabase.auth.getUser();
+    const { error: e1 } = await supabase.from("customers").update({ name: misDatos.nombre.trim(), address: misDatos.direccion.trim() }).eq("id", misDatos.cid);
+    if (data?.user) await supabase.from("customer_profiles").update({ full_name: misDatos.nombre.trim() }).eq("id", data.user.id);
+    setCargando(false);
+    if (e1) setErr("No se pudieron guardar tus datos. Intenta de nuevo.");
+    else setGuardado("Listo, guardamos tus datos.");
+  }
   const [nom, setNom] = useState("");
   const [tel, setTel] = useState("");
   const [codigo, setCodigo] = useState("");
@@ -1279,12 +1397,16 @@ function Acceso({ modo, logged, nombre, onCerrar, onSalir, onListo }: { modo: "m
       setErr("Escribe tu celular a 10 dígitos.");
       return;
     }
+    if (tipo === "nuevo" && !nom.trim()) {
+      setErr("Escribe tu nombre.");
+      return;
+    }
     setCargando(true);
     try {
       const res = await fetch("/api/portal/enviar-codigo", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone: limpio, purpose: "acceso" }),
+        body: JSON.stringify({ phone: limpio, purpose: "acceso", existente: tipo === "existente" }),
       });
       const r = await res.json();
       if (!res.ok || !r.success) {
@@ -1344,16 +1466,38 @@ function Acceso({ modo, logged, nombre, onCerrar, onSalir, onListo }: { modo: "m
 
         {logged ? (
           <>
+            {misDatos && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <div style={{ fontWeight: 800, fontSize: 16 }}>Mis datos</div>
+                <label htmlFor="md-nom" style={{ fontSize: 14, fontWeight: 600 }}>Nombre</label>
+                <input id="md-nom" value={misDatos.nombre} onChange={(e) => setMisDatos({ ...misDatos, nombre: e.target.value })} style={inputStyle} />
+                <label htmlFor="md-dir" style={{ fontSize: 14, fontWeight: 600 }}>Dirección de entrega</label>
+                <input id="md-dir" value={misDatos.direccion} onChange={(e) => setMisDatos({ ...misDatos, direccion: e.target.value })} placeholder="Calle, número, colonia y una referencia" style={inputStyle} />
+                <div style={{ fontSize: 13, color: C.muted }}>Celular: <b>{misDatos.tel}</b> · para cambiarlo, pídelo en la carnicería al 441 118 5767.</div>
+                {err && <div style={errorStyle}>{err}</div>}
+                {guardado && <div style={{ ...errorStyle, background: C.greenSoft, color: "#1f5c3b" }}>{guardado}</div>}
+                <button onClick={guardarDatos} disabled={cargando} style={{ minHeight: 52, borderRadius: 26, border: 0, background: C.primary, color: "#fff", fontWeight: 800, cursor: "pointer", opacity: cargando ? 0.6 : 1 }}>{cargando ? "Guardando…" : "Guardar mis datos"}</button>
+              </div>
+            )}
             <a href="/cliente" style={{ minHeight: 52, borderRadius: 26, border: `1px solid ${C.primary}`, color: C.primary, fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "center", textDecoration: "none" }}>Mi cuenta (puntos, crédito y tickets)</a>
             <button onClick={onSalir} style={{ minHeight: 48, borderRadius: 24, border: 0, background: "none", color: C.muted, fontWeight: 700, cursor: "pointer" }}>Cerrar sesión</button>
           </>
         ) : paso === "datos" ? (
           <>
-            <div style={{ fontSize: 15, color: C.muted, lineHeight: 1.5 }}>
-              {modo === "checkout" ? "¿A qué WhatsApp te avisamos de tu pedido? " : ""}Te mandamos un código por WhatsApp. Sin contraseñas.
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 6, background: "#efe8df", borderRadius: 12, padding: 4 }}>
+              {([["existente", "Ya soy cliente"], ["nuevo", "Soy cliente nuevo"]] as const).map(([id, label]) => (
+                <button key={id} onClick={() => { setTipo(id); setErr(""); }} style={{ minHeight: 46, borderRadius: 9, border: 0, background: tipo === id ? "#fff" : "transparent", color: tipo === id ? C.primary : C.muted, fontWeight: 800, fontSize: 14, cursor: "pointer" }}>{label}</button>
+              ))}
             </div>
-            <label htmlFor="acc-nom" style={{ fontSize: 14, fontWeight: 600 }}>Tu nombre {modo === "menu" ? "(si eres nuevo)" : ""}</label>
-            <input id="acc-nom" value={nom} onChange={(e) => setNom(e.target.value)} autoComplete="name" style={inputStyle} />
+            <div style={{ fontSize: 15, color: C.muted, lineHeight: 1.5 }}>
+              {tipo === "existente" ? "Solo tu celular: te reconocemos con tu registro y te mandamos un código por WhatsApp." : "Te mandamos un código por WhatsApp para confirmar tu número. Sin contraseñas."}
+            </div>
+            {tipo === "nuevo" && (
+              <>
+                <label htmlFor="acc-nom" style={{ fontSize: 14, fontWeight: 600 }}>Tu nombre</label>
+                <input id="acc-nom" value={nom} onChange={(e) => setNom(e.target.value)} autoComplete="name" style={inputStyle} />
+              </>
+            )}
             <label htmlFor="acc-tel" style={{ fontSize: 14, fontWeight: 600 }}>Tu celular (10 dígitos)</label>
             <input id="acc-tel" value={tel} onChange={(e) => setTel(e.target.value)} type="tel" inputMode="numeric" autoComplete="tel" style={inputStyle} />
             {err && <div style={errorStyle}>{err}</div>}

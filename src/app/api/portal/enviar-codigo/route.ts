@@ -48,6 +48,17 @@ export async function POST(request: Request) {
       .limit(1);
     const tieneCuenta = Boolean(perfiles && perfiles.length > 0);
 
+    if (purpose === "acceso" && body?.existente === true && !tieneCuenta) {
+      // "Ya soy cliente": puede ser cliente de mostrador sin cuenta en el portal.
+      const { data: clientes } = await supabase.from("customers").select("id").eq("phone", phone).limit(1);
+      if (!clientes || clientes.length === 0) {
+        return NextResponse.json(
+          { error: "No encontramos ese celular. Elige \"Soy cliente nuevo\" para registrarte." },
+          { status: 404 }
+        );
+      }
+    }
+
     if (purpose === "registro" && tieneCuenta && !esPruebaAdmin) {
       return NextResponse.json(
         { error: "Ya existe una cuenta con ese teléfono. Entra con tu contraseña o usa \"¿Olvidaste tu contraseña?\"." },
