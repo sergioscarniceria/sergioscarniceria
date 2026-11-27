@@ -84,7 +84,7 @@ const moduleCategories = {
       { title: "Repartidores", href: "/repartidores", desc: "Control de entregas" },
       { title: "Checador", href: "/asistencia/checador", desc: "Checar asistencia" },
       { title: "Recetario", href: "/admin/recetario", desc: "Recetas con costos" },
-      { title: "Tienda Online", href: "/tienda", desc: "Pedidos de clientes" },
+      { title: "Tienda Online", href: "/pedir", desc: "Pedidos de clientes" },
     ],
   },
   pantallas: {
@@ -493,7 +493,7 @@ export default function HomePage() {
             {["Inicio", "Recetario", "Ubicación", "Contacto"].map((t) => (
               <a key={t} href={`#${t.toLowerCase().replace("ó", "o")}`} className="nav-link" style={{ padding: "8px 14px", borderRadius: 10, color: C.text, textDecoration: "none", fontWeight: 600, fontSize: 14 }}>{t}</a>
             ))}
-            <Link href="/tienda" className="cta-btn" style={{ padding: "9px 18px", borderRadius: 12, background: C.primary, color: "white", textDecoration: "none", fontWeight: 700, fontSize: 14, marginLeft: 8 }}>
+            <Link href="/pedir" className="cta-btn" style={{ padding: "9px 18px", borderRadius: 12, background: C.primary, color: "white", textDecoration: "none", fontWeight: 700, fontSize: 14, marginLeft: 8 }}>
               Hacer pedido
             </Link>
           </div>
@@ -508,7 +508,7 @@ export default function HomePage() {
             {["Inicio", "Recetario", "Ubicación", "Contacto"].map((t) => (
               <a key={t} href={`#${t.toLowerCase().replace("ó", "o")}`} onClick={() => setMobileMenuOpen(false)} style={{ padding: "14px 16px", borderRadius: 12, color: C.text, textDecoration: "none", fontWeight: 600, fontSize: 16 }}>{t}</a>
             ))}
-            <Link href="/tienda" onClick={() => setMobileMenuOpen(false)} style={{ padding: "14px 16px", borderRadius: 12, background: C.primary, color: "white", textDecoration: "none", fontWeight: 700, fontSize: 16, textAlign: "center", marginTop: 4 }}>
+            <Link href="/pedir" onClick={() => setMobileMenuOpen(false)} style={{ padding: "14px 16px", borderRadius: 12, background: C.primary, color: "white", textDecoration: "none", fontWeight: 700, fontSize: 16, textAlign: "center", marginTop: 4 }}>
               Hacer pedido
             </Link>
           </div>
@@ -557,7 +557,7 @@ export default function HomePage() {
           </div>
 
           <div style={{ display: "flex", gap: 14, justifyContent: "center", flexWrap: "wrap" }}>
-            <Link href="/tienda" className="cta-btn" style={{
+            <Link href="/pedir" className="cta-btn" style={{
               padding: "16px 40px", borderRadius: 16, border: "none",
               background: `linear-gradient(135deg, ${C.primary} 0%, ${C.primaryDark} 100%)`,
               color: "white", textDecoration: "none", fontWeight: 800, fontSize: 17,
@@ -664,7 +664,7 @@ export default function HomePage() {
                   return (
                     <a
                       key={p.id}
-                      href="/tienda"
+                      href="/pedir"
                       className="prod-card"
                       style={{
                         display: "block",
@@ -731,7 +731,7 @@ export default function HomePage() {
               </div>
 
               <div style={{ textAlign: "center", marginTop: 34 }}>
-                <a href="/tienda" className="cta-btn" style={{
+                <a href="/pedir" className="cta-btn" style={{
                   display: "inline-block", padding: "16px 36px", borderRadius: 16,
                   background: C.primary, color: "white", textDecoration: "none",
                   fontWeight: 800, fontSize: 16, boxShadow: "0 10px 30px rgba(123,34,24,0.25)",

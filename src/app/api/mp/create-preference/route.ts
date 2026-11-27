@@ -64,9 +64,9 @@ export async function POST(req: NextRequest) {
         items,
         external_reference: order_id,
         back_urls: {
-          success: `${origin}/cliente?payment=success&order_id=${order_id}`,
-          failure: `${origin}/cliente?payment=failure&order_id=${order_id}`,
-          pending: `${origin}/cliente?payment=pending&order_id=${order_id}`,
+          success: `${origin}/pedir?payment=success&order_id=${order_id}`,
+          failure: `${origin}/pedir?payment=failure&order_id=${order_id}`,
+          pending: `${origin}/pedir?payment=pending&order_id=${order_id}`,
         },
         auto_return: "approved",
         notification_url: `${origin}/api/mp/webhook`,

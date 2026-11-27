@@ -15,7 +15,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 1,
     },
     {
-      url: `${BASE}/tienda`,
+      url: `${BASE}/pedir`,
       lastModified: now,
       changeFrequency: "daily",
       priority: 0.9,

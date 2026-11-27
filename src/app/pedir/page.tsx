@@ -6,7 +6,9 @@
  * - Al confirmar se pide nombre + celular y un código por WhatsApp.
  * - Crea el pedido igual que /cliente (orders + order_items, source "cliente"),
  *   así Pedidos, Producción y Cobranza lo ven como siempre.
- * El portal anterior (/cliente) sigue igual para cuenta, crédito y tickets.
+ * - "Mi cuenta": puntos, crédito, adeudo, notas, pagos e historial de TODOS los pedidos.
+ * Es la única página para clientes: /tienda y /cliente redirigen aquí
+ * (el portal anterior queda de respaldo en /cliente?clasico=1).
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -288,7 +290,7 @@ export default function PedirPage() {
   const [direccionGuardada, setDireccionGuardada] = useState("");
   const [pedidosApp, setPedidosApp] = useState<OrderRow[]>([]);
 
-  const [vista, setVista] = useState<"inicio" | "carrito" | "pedidos" | "listo">("inicio");
+  const [vista, setVista] = useState<"inicio" | "carrito" | "pedidos" | "cuenta" | "listo">("inicio");
   const [categoria, setCategoria] = useState<string | null>(null);
   const [busqueda, setBusqueda] = useState("");
   const [detalle, setDetalle] = useState<Product | null>(null);
@@ -301,6 +303,7 @@ export default function PedirPage() {
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState("");
   const [ultimo, setUltimo] = useState<{ plan: Plan; regalo: boolean; nombre: string } | null>(null);
+  const [avisoPago, setAvisoPago] = useState("");
 
   const buscarRef = useRef<HTMLInputElement>(null);
 
@@ -313,7 +316,7 @@ export default function PedirPage() {
       /* sin carrito guardado */
     }
     setCartLoaded(true);
-    cargarTodo();
+    arrancar();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -325,6 +328,37 @@ export default function PedirPage() {
       /* almacenamiento lleno o bloqueado */
     }
   }, [cart, cartLoaded]);
+
+  // Ligas que llegan de fuera: regreso de Mercado Pago (?payment=) y
+  // entrada directa con PIN que manda el negocio (?tel=&pin=).
+  async function arrancar() {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const pay = params.get("payment");
+      const tel = params.get("tel");
+      const pin = params.get("pin");
+      if (pay || tel || pin) window.history.replaceState(null, "", "/pedir");
+      if (pay === "success") setAvisoPago("✅ ¡Pago recibido! Ya estamos preparando tu pedido.");
+      else if (pay === "pending") setAvisoPago("⏳ Tu pago está en proceso. En cuanto se confirme, preparamos tu pedido.");
+      else if (pay === "failure") setAvisoPago(`Tu pedido quedó registrado, pero el pago no se completó. Llámanos al 441 118 5767 para terminarlo.`);
+      if (pay === "success" || pay === "pending" || pay === "failure") setVista("cuenta");
+      if (tel && pin) {
+        const res = await fetch("/api/portal/login-pin", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ phone: tel, pin }),
+        });
+        const r = await res.json().catch(() => ({}));
+        if (res.ok && r?.success) {
+          await supabase.auth.signInWithPassword({ email: r.auth_email, password: r.auth_password });
+          setVista("cuenta");
+        }
+      }
+    } catch {
+      /* si falla, la tienda abre normal */
+    }
+    await cargarTodo();
+  }
 
   async function cargarTodo() {
     setLoading(true);
@@ -699,7 +733,7 @@ export default function PedirPage() {
               <img src="/logo-sm.png" alt="Sergio's Carnicería" style={{ height: 40, width: "auto" }} />
             </button>
             {userId ? (
-              <button onClick={() => setShowLogin("menu")} style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44, padding: "0 12px 0 6px", borderRadius: 22, border: `1px solid ${C.line}`, background: C.card, cursor: "pointer", color: C.text }}>
+              <button onClick={() => { setVista("cuenta"); window.scrollTo(0, 0); }} style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44, padding: "0 12px 0 6px", borderRadius: 22, border: `1px solid ${C.line}`, background: C.card, cursor: "pointer", color: C.text }}>
                 <span style={{ width: 32, height: 32, borderRadius: 16, background: C.primary, color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800 }}>{(nombre || "?").charAt(0).toUpperCase()}</span>
                 <span style={{ fontSize: 14, fontWeight: 600 }}>{nombre || "Mi cuenta"}</span>
               </button>
@@ -719,14 +753,15 @@ export default function PedirPage() {
         {loading ? (
           <div style={{ padding: 40, textAlign: "center", color: C.muted }}>Cargando la carnicería…</div>
         ) : vista === "listo" && ultimo ? (
-          <Listo ultimo={ultimo} zona={zona} onSeguir={() => setVista("inicio")} onPedidos={() => setVista("pedidos")} />
-        ) : vista === "pedidos" ? (
-          <MisPedidos
-            logged={Boolean(userId)}
-            pedidos={pedidosApp}
+          <Listo ultimo={ultimo} zona={zona} onSeguir={() => setVista("inicio")} onPedidos={() => setVista("cuenta")} />
+        ) : vista === "pedidos" || vista === "cuenta" ? (
+          <MiCuenta
+            customerId={customerId}
+            aviso={avisoPago}
             onEntrar={() => setShowLogin("menu")}
             onRepetir={repetir}
-            totalDe={(o) => (o.order_items || []).reduce((a, it) => a + Number(it.price || 0) * Number(it.is_fixed_price_piece ? it.quantity || 0 : it.kilos || 0), 0)}
+            onMisDatos={() => setShowLogin("menu")}
+            onSalir={async () => { await salir(); setVista("inicio"); }}
           />
         ) : vista === "carrito" ? (
           <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 16 }}>
@@ -865,9 +900,9 @@ export default function PedirPage() {
                 {([
                   ["inicio", "Inicio"],
                   ["buscar", "Buscar"],
-                  ["pedidos", "Mis pedidos"],
+                  ["cuenta", "Mi cuenta"],
                 ] as const).map(([id, label]) => {
-                  const activo = (id === "inicio" && vista === "inicio") || (id === "pedidos" && vista === "pedidos");
+                  const activo = (id === "inicio" && vista === "inicio") || (id === "cuenta" && (vista === "cuenta" || vista === "pedidos"));
                   return (
                     <button
                       key={id}
@@ -908,7 +943,8 @@ export default function PedirPage() {
           logged={Boolean(userId)}
           nombre={nombre}
           onCerrar={() => setShowLogin(null)}
-          onSalir={async () => { await salir(); setShowLogin(null); }}
+          onSalir={async () => { await salir(); setShowLogin(null); setVista("inicio"); }}
+          onCuenta={() => { setShowLogin(null); setVista("cuenta"); window.scrollTo(0, 0); }}
           onListo={async (nombreCliente) => {
             setShowLogin(null);
             await cargarSesion();
@@ -1280,48 +1316,6 @@ function esSobre(p: Product) {
   return (p.availability || "siempre") === "sobre_pedido";
 }
 
-function MisPedidos({ logged, pedidos, onEntrar, onRepetir, totalDe }: { logged: boolean; pedidos: OrderRow[]; onEntrar: () => void; onRepetir: (o: OrderRow) => void; totalDe: (o: OrderRow) => number }) {
-  if (!logged) {
-    return (
-      <div style={{ padding: 24, display: "flex", flexDirection: "column", gap: 14, alignItems: "center", textAlign: "center" }}>
-        <div style={{ fontSize: 18, fontWeight: 800 }}>Entra para ver tus pedidos</div>
-        <div style={{ color: C.muted }}>Con tu celular y un código por WhatsApp. Sin contraseñas.</div>
-        <button onClick={onEntrar} style={{ minHeight: 52, padding: "0 28px", borderRadius: 26, border: 0, background: C.primary, color: "#fff", fontWeight: 800, cursor: "pointer" }}>Iniciar sesión</button>
-      </div>
-    );
-  }
-  const estado = (o: OrderRow) => {
-    if (o.status === "cancelado") return "Cancelado";
-    if (o.delivery_status === "entregado") return "Entregado";
-    if (o.delivery_status === "en_camino") return "En camino";
-    if (o.status === "terminado") return "Listo";
-    if (o.status === "proceso") return "Preparando";
-    return "Recibido";
-  };
-  return (
-    <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
-      <h1 style={{ margin: 0, fontSize: 24, fontWeight: 800 }}>Mis pedidos</h1>
-      {pedidos.length === 0 && <div style={{ color: C.muted }}>Todavía no tienes pedidos por la app.</div>}
-      {pedidos.map((o) => (
-        <div key={o.id} style={{ background: C.card, borderRadius: 14, border: `1px solid ${C.line}`, padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-            <div>
-              <div style={{ fontWeight: 800 }}>{new Date(o.created_at).toLocaleDateString("es-MX", { weekday: "long", day: "numeric", month: "short", timeZone: "America/Mexico_City" })}</div>
-              <div style={{ fontSize: 13, color: C.muted }}>{(o.order_items || []).map((i) => i.product).join(", ")}</div>
-            </div>
-            <span style={{ alignSelf: "flex-start", fontSize: 12, fontWeight: 800, padding: "4px 10px", borderRadius: 12, background: C.primarySoft, color: C.primary, whiteSpace: "nowrap" }}>{estado(o)}</span>
-          </div>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <span style={{ fontWeight: 700 }}>aprox. {dinero(Math.round(totalDe(o)))}</span>
-            <button onClick={() => onRepetir(o)} style={{ minHeight: 44, padding: "0 16px", borderRadius: 22, border: `1px solid ${C.primary}`, background: "#fff", color: C.primary, fontWeight: 800, cursor: "pointer" }}>Repetir</button>
-          </div>
-        </div>
-      ))}
-      <a href="/cliente" style={{ textAlign: "center", color: C.primary, fontWeight: 700, padding: 12 }}>Ver mi cuenta completa (puntos, crédito y tickets) ›</a>
-    </div>
-  );
-}
-
 function Listo({ ultimo, zona, onSeguir, onPedidos }: { ultimo: { plan: Plan; regalo: boolean; nombre: string }; zona: Zona; onSeguir: () => void; onPedidos: () => void }) {
   return (
     <div style={{ padding: "36px 20px", display: "flex", flexDirection: "column", gap: 14, alignItems: "center", textAlign: "center" }}>
@@ -1346,9 +1340,9 @@ function Listo({ ultimo, zona, onSeguir, onPedidos }: { ultimo: { plan: Plan; re
   );
 }
 
-function Acceso({ modo, logged, nombre, onCerrar, onSalir, onListo }: { modo: "menu" | "checkout"; logged: boolean; nombre: string; onCerrar: () => void; onSalir: () => void; onListo: (nombre: string) => void }) {
+function Acceso({ modo, logged, nombre, onCerrar, onSalir, onListo, onCuenta }: { modo: "menu" | "checkout"; logged: boolean; nombre: string; onCerrar: () => void; onSalir: () => void; onListo: (nombre: string) => void; onCuenta: () => void }) {
   const supabase = getSupabaseClient();
-  const [paso, setPaso] = useState<"datos" | "codigo">("datos");
+  const [paso, setPaso] = useState<"datos" | "codigo" | "clave">("datos");
   const [tipo, setTipo] = useState<"existente" | "nuevo">("existente");
   const [misDatos, setMisDatos] = useState<{ cid: string; nombre: string; direccion: string; tel: string } | null>(null);
   const [guardado, setGuardado] = useState("");
@@ -1388,6 +1382,63 @@ function Acceso({ modo, logged, nombre, onCerrar, onSalir, onListo }: { modo: "m
   const [cargando, setCargando] = useState(false);
   const [err, setErr] = useState("");
   const [aviso, setAviso] = useState("");
+  const [clave, setClave] = useState("");
+
+  // Cuentas de antes: PIN de 4 dígitos (el que da la carnicería) o contraseña.
+  async function entrarConClave() {
+    setErr("");
+    const limpio = tel.replace(/\D/g, "").slice(-10);
+    if (limpio.length !== 10) {
+      setErr("Escribe tu celular a 10 dígitos.");
+      return;
+    }
+    if (!clave.trim()) {
+      setErr("Escribe tu PIN o contraseña.");
+      return;
+    }
+    setCargando(true);
+    try {
+      let ok = false;
+      if (/^\d{4}$/.test(clave.trim())) {
+        const res = await fetch("/api/portal/login-pin", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ phone: limpio, pin: clave.trim() }),
+        });
+        const r = await res.json().catch(() => ({}));
+        if (res.ok && r?.success) {
+          const { error } = await supabase.auth.signInWithPassword({ email: r.auth_email, password: r.auth_password });
+          ok = !error;
+        }
+      }
+      if (!ok) {
+        const res = await fetch("/api/portal/buscar-email", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ phone: limpio }),
+        });
+        const r = await res.json().catch(() => ({}));
+        const correos: string[] = [r?.email, ...((r?.alternatives as string[]) || [])].filter(Boolean);
+        for (const correo of correos) {
+          const { error } = await supabase.auth.signInWithPassword({ email: correo, password: clave });
+          if (!error) {
+            ok = true;
+            break;
+          }
+        }
+      }
+      if (!ok) {
+        setErr("Celular, PIN o contraseña incorrectos. Si no te acuerdas, mejor pide un código por WhatsApp.");
+        setCargando(false);
+        return;
+      }
+      setCargando(false);
+      onListo("");
+    } catch {
+      setErr("Error de conexión. Intenta de nuevo.");
+      setCargando(false);
+    }
+  }
 
   async function mandar() {
     setErr("");
@@ -1412,7 +1463,8 @@ function Acceso({ modo, logged, nombre, onCerrar, onSalir, onListo }: { modo: "m
       if (!res.ok || !r.success) {
         setErr(r.error || "No pudimos mandar el código.");
       } else if (r.disabled) {
-        setErr("Por ahora entra con tu PIN en la carnicería en línea.");
+        setPaso("clave");
+        setErr("Por ahora entra con tu PIN o contraseña.");
       } else {
         setPaso("codigo");
         setCodigo("");
@@ -1479,7 +1531,7 @@ function Acceso({ modo, logged, nombre, onCerrar, onSalir, onListo }: { modo: "m
                 <button onClick={guardarDatos} disabled={cargando} style={{ minHeight: 52, borderRadius: 26, border: 0, background: C.primary, color: "#fff", fontWeight: 800, cursor: "pointer", opacity: cargando ? 0.6 : 1 }}>{cargando ? "Guardando…" : "Guardar mis datos"}</button>
               </div>
             )}
-            <a href="/cliente" style={{ minHeight: 52, borderRadius: 26, border: `1px solid ${C.primary}`, color: C.primary, fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "center", textDecoration: "none" }}>Mi cuenta (puntos, crédito y tickets)</a>
+            <button onClick={onCuenta} style={{ minHeight: 52, borderRadius: 26, border: `1px solid ${C.primary}`, background: "#fff", color: C.primary, fontWeight: 800, cursor: "pointer" }}>Mi cuenta (puntos, crédito y pedidos)</button>
             <button onClick={onSalir} style={{ minHeight: 48, borderRadius: 24, border: 0, background: "none", color: C.muted, fontWeight: 700, cursor: "pointer" }}>Cerrar sesión</button>
           </>
         ) : paso === "datos" ? (
@@ -1504,7 +1556,20 @@ function Acceso({ modo, logged, nombre, onCerrar, onSalir, onListo }: { modo: "m
             <button onClick={mandar} disabled={cargando} style={{ minHeight: 56, borderRadius: 28, border: 0, background: C.primary, color: "#fff", fontSize: 16, fontWeight: 800, cursor: "pointer", opacity: cargando ? 0.6 : 1 }}>
               {cargando ? "Mandando…" : "Mandarme el código"}
             </button>
-            <a href="/cliente" style={{ textAlign: "center", color: C.muted, fontSize: 14, padding: 6 }}>Entrar con PIN o contraseña</a>
+            <button onClick={() => { setPaso("clave"); setErr(""); }} style={{ minHeight: 44, border: 0, background: "none", color: C.muted, fontSize: 14, textDecoration: "underline", cursor: "pointer" }}>Entrar con PIN o contraseña</button>
+          </>
+        ) : paso === "clave" ? (
+          <>
+            <div style={{ fontSize: 15, color: C.muted, lineHeight: 1.5 }}>Si ya tenías PIN o contraseña de tu cuenta, entra con ella.</div>
+            <label htmlFor="cl-tel" style={{ fontSize: 14, fontWeight: 600 }}>Tu celular (10 dígitos)</label>
+            <input id="cl-tel" value={tel} onChange={(e) => setTel(e.target.value)} type="tel" inputMode="numeric" autoComplete="tel" style={inputStyle} />
+            <label htmlFor="cl-pw" style={{ fontSize: 14, fontWeight: 600 }}>PIN o contraseña</label>
+            <input id="cl-pw" value={clave} onChange={(e) => setClave(e.target.value)} onKeyDown={(e) => e.key === "Enter" && entrarConClave()} type="password" autoComplete="current-password" style={inputStyle} />
+            {err && <div style={errorStyle}>{err}</div>}
+            <button onClick={entrarConClave} disabled={cargando} style={{ minHeight: 56, borderRadius: 28, border: 0, background: C.primary, color: "#fff", fontSize: 16, fontWeight: 800, cursor: "pointer", opacity: cargando ? 0.6 : 1 }}>
+              {cargando ? "Entrando…" : modo === "checkout" ? "Entrar y confirmar pedido" : "Entrar"}
+            </button>
+            <button onClick={() => { setPaso("datos"); setErr(""); }} style={{ minHeight: 44, border: 0, background: "none", color: C.primary, fontWeight: 700, cursor: "pointer" }}>‹ Mejor mándame un código por WhatsApp</button>
           </>
         ) : (
           <>
@@ -1531,6 +1596,289 @@ function Acceso({ modo, logged, nombre, onCerrar, onSalir, onListo }: { modo: "m
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+// ───────────────────────── Mi cuenta ─────────────────────────
+// Todo lo del cliente en un solo lugar: puntos, crédito, adeudo, notas,
+// pagos e historial de TODOS sus pedidos (mostrador, teléfono y app).
+// Solo lee: no modifica notas, pagos ni pedidos.
+
+type HistRow = OrderRow & {
+  source: string | null;
+  payment_status: string | null;
+  discount_amount: number | null;
+};
+type NotaRow = {
+  id: string;
+  note_number: string | null;
+  note_date: string | null;
+  due_date: string | null;
+  total_amount: number | null;
+  balance_due: number | null;
+  status: string | null;
+};
+type PagoRow = {
+  id: string;
+  payment_date: string | null;
+  amount: number | null;
+  payment_method: string | null;
+};
+
+const POR_PAGINA = 30;
+
+function fechaCorta(f: string | null, conDia = false) {
+  if (!f) return "";
+  const d = f.length <= 10 ? new Date(f + "T12:00:00") : new Date(f);
+  return d.toLocaleDateString("es-MX", { ...(conDia ? { weekday: "short" } : {}), day: "numeric", month: "short", year: "numeric", timeZone: "America/Mexico_City" });
+}
+
+function totalPedido(o: HistRow) {
+  const bruto = (o.order_items || []).reduce((a, it) => {
+    const q = it.is_fixed_price_piece || it.sale_type === "pieza" ? Number(it.quantity || 0) : Number(it.kilos || 0);
+    return a + Number(it.price || 0) * q;
+  }, 0);
+  return Math.max(0, bruto - Number(o.discount_amount || 0));
+}
+
+function etiquetaPedido(o: HistRow): { texto: string; fondo: string; color: string } {
+  if (o.status === "cancelado" || o.payment_status === "cancelado") return { texto: "Cancelado", fondo: "#eee", color: "#666" };
+  if (o.payment_status === "credito_autorizado") return { texto: "A crédito", fondo: C.amberSoft, color: C.amberText };
+  if (o.payment_status === "pagado") return { texto: "Pagado", fondo: C.greenSoft, color: "#1f5c3b" };
+  if (o.delivery_status === "en_camino") return { texto: "En camino", fondo: C.primarySoft, color: C.primary };
+  if (o.status === "terminado") return { texto: "Listo", fondo: C.primarySoft, color: C.primary };
+  if (o.status === "proceso") return { texto: "Preparando", fondo: C.primarySoft, color: C.primary };
+  return { texto: "Recibido", fondo: C.primarySoft, color: C.primary };
+}
+
+function origenPedido(s: string | null) {
+  if (s === "cliente" || s === "app_cliente") return "En línea";
+  if (s === "telefono") return "Por teléfono";
+  return "En tienda";
+}
+
+function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir }: { customerId: string | null; aviso: string; onEntrar: () => void; onRepetir: (o: OrderRow) => void; onMisDatos: () => void; onSalir: () => void }) {
+  const supabase = getSupabaseClient();
+  const [cargando, setCargando] = useState(true);
+  const [info, setInfo] = useState<{ nombre: string; credito: boolean; limite: number; dias: number; puntos: number; tipo: string }>({ nombre: "", credito: false, limite: 0, dias: 0, puntos: 0, tipo: "menudeo" });
+  const [notas, setNotas] = useState<NotaRow[]>([]);
+  const [pagos, setPagos] = useState<PagoRow[]>([]);
+  const [hist, setHist] = useState<HistRow[]>([]);
+  const [hayMas, setHayMas] = useState(false);
+  const [cargandoMas, setCargandoMas] = useState(false);
+  const [verPagadas, setVerPagadas] = useState(false);
+  const [abierto, setAbierto] = useState<string | null>(null);
+
+  const SEL_PEDIDO = "id, created_at, status, delivery_status, delivery_date, source, payment_status, discount_amount, order_items(product, kilos, quantity, price, sale_type, is_fixed_price_piece)";
+
+  useEffect(() => {
+    if (customerId) cargar(customerId);
+    else setCargando(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customerId]);
+
+  async function cargar(cid: string) {
+    setCargando(true);
+    // Notas de crédito: se traen todas por bloques (sin tope que corte datos).
+    const todasNotas: NotaRow[] = [];
+    for (let desde = 0; desde < 20000; desde += 1000) {
+      const { data } = await supabase
+        .from("cxc_notes")
+        .select("id, note_number, note_date, due_date, total_amount, balance_due, status")
+        .eq("customer_id", cid)
+        .order("note_date", { ascending: false })
+        .order("created_at", { ascending: false })
+        .range(desde, desde + 999);
+      const bloque = (data as NotaRow[]) || [];
+      todasNotas.push(...bloque);
+      if (bloque.length < 1000) break;
+    }
+    const [{ data: cli }, { data: lealtad }, { data: pgs }, { data: ords }] = await Promise.all([
+      supabase.from("customers").select("name, credit_enabled, credit_limit, credit_days, customer_type").eq("id", cid).maybeSingle(),
+      supabase.from("loyalty_accounts").select("points_balance").eq("customer_id", cid).maybeSingle(),
+      supabase.from("cxc_payments").select("id, payment_date, amount, payment_method").eq("customer_id", cid).order("payment_date", { ascending: false }).order("created_at", { ascending: false }).limit(10),
+      supabase.from("orders").select(SEL_PEDIDO).eq("customer_id", cid).order("created_at", { ascending: false }).range(0, POR_PAGINA - 1),
+    ]);
+    setInfo({
+      nombre: cli?.name || "",
+      credito: Boolean(cli?.credit_enabled),
+      limite: Number(cli?.credit_limit || 0),
+      dias: Number(cli?.credit_days || 0),
+      puntos: Number(lealtad?.points_balance || 0),
+      tipo: cli?.customer_type || "menudeo",
+    });
+    setNotas(todasNotas.filter((n) => n.status !== "cancelada"));
+    setPagos((pgs as PagoRow[]) || []);
+    const lista = (ords as unknown as HistRow[]) || [];
+    setHist(lista);
+    setHayMas(lista.length === POR_PAGINA);
+    setCargando(false);
+  }
+
+  async function verMas() {
+    if (!customerId) return;
+    setCargandoMas(true);
+    const { data } = await supabase
+      .from("orders")
+      .select(SEL_PEDIDO)
+      .eq("customer_id", customerId)
+      .order("created_at", { ascending: false })
+      .range(hist.length, hist.length + POR_PAGINA - 1);
+    const lista = (data as unknown as HistRow[]) || [];
+    setHist((h) => [...h, ...lista]);
+    setHayMas(lista.length === POR_PAGINA);
+    setCargandoMas(false);
+  }
+
+  if (!customerId) {
+    return (
+      <div style={{ padding: 24, display: "flex", flexDirection: "column", gap: 14, alignItems: "center", textAlign: "center" }}>
+        {aviso && <div style={{ ...errorStyle, background: C.greenSoft, color: "#1f5c3b", width: "100%", boxSizing: "border-box" }}>{aviso}</div>}
+        <div style={{ fontSize: 20, fontWeight: 800 }}>Entra a tu cuenta</div>
+        <div style={{ color: C.muted, lineHeight: 1.5 }}>Ve tus puntos, tu crédito, lo que debes y todos tus pedidos. Solo con tu celular y un código por WhatsApp.</div>
+        <button onClick={onEntrar} style={{ minHeight: 52, padding: "0 28px", borderRadius: 26, border: 0, background: C.primary, color: "#fff", fontWeight: 800, cursor: "pointer" }}>Iniciar sesión</button>
+      </div>
+    );
+  }
+
+  if (cargando) return <div style={{ padding: 40, textAlign: "center", color: C.muted }}>Cargando tu cuenta…</div>;
+
+  const hoy = hoyMX();
+  const abiertas = notas.filter((n) => Number(n.balance_due || 0) > 0);
+  const pagadas = notas.filter((n) => Number(n.balance_due || 0) <= 0);
+  const adeudo = abiertas.reduce((a, n) => a + Number(n.balance_due || 0), 0);
+  const vencidas = abiertas.filter((n) => n.due_date && n.due_date < hoy);
+  const disponible = Math.max(0, info.limite - adeudo);
+  const tarjeta: React.CSSProperties = { background: C.card, borderRadius: 16, border: `1px solid ${C.line}`, padding: 14, display: "flex", flexDirection: "column", gap: 10 };
+  const titulo: React.CSSProperties = { fontWeight: 800, fontSize: 17 };
+
+  return (
+    <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 14 }}>
+      {aviso && <div style={{ ...errorStyle, background: C.greenSoft, color: "#1f5c3b" }}>{aviso}</div>}
+      <div>
+        <h1 style={{ margin: 0, fontSize: 24, fontWeight: 800 }}>Hola{info.nombre ? `, ${info.nombre.split(" ")[0]}` : ""}</h1>
+        <div style={{ color: C.muted, fontSize: 14 }}>{info.nombre}{info.tipo === "mayoreo" ? " · Cliente de mayoreo" : ""}</div>
+      </div>
+
+      {/* Resumen */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10 }}>
+        <div style={{ ...tarjeta, gap: 2 }}>
+          <div style={{ fontSize: 13, color: C.muted, fontWeight: 600 }}>Mis puntos</div>
+          <div style={{ fontSize: 28, fontWeight: 900, color: C.primary }}>{info.puntos.toLocaleString("es-MX")}</div>
+        </div>
+        <div style={{ ...tarjeta, gap: 2, background: adeudo > 0 ? C.amberSoft : C.card, borderColor: vencidas.length > 0 ? "#d9534f" : adeudo > 0 ? C.amberLine : C.line }}>
+          <div style={{ fontSize: 13, color: C.muted, fontWeight: 600 }}>Lo que debo</div>
+          <div style={{ fontSize: 28, fontWeight: 900, color: adeudo > 0 ? C.amberText : C.green }}>{dinero(Math.ceil(adeudo))}</div>
+          {vencidas.length > 0 && <div style={{ fontSize: 12, color: "#b3261e", fontWeight: 700 }}>{vencidas.length} {vencidas.length === 1 ? "nota vencida" : "notas vencidas"}</div>}
+        </div>
+      </div>
+      <div style={tarjeta}>
+        <div style={titulo}>Mi crédito</div>
+        {info.credito ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 15 }}>
+            <div style={{ display: "flex", justifyContent: "space-between" }}><span>Límite</span><b>{dinero(Math.ceil(info.limite))}</b></div>
+            <div style={{ display: "flex", justifyContent: "space-between" }}><span>Disponible</span><b style={{ color: C.green }}>{dinero(Math.floor(disponible))}</b></div>
+            <div style={{ display: "flex", justifyContent: "space-between" }}><span>Plazo para pagar</span><b>{info.dias} días</b></div>
+          </div>
+        ) : (
+          <div style={{ color: C.muted, fontSize: 14 }}>No tienes crédito activo. Si te interesa, pregúntanos en la carnicería.</div>
+        )}
+      </div>
+
+      {/* Notas */}
+      {(abiertas.length > 0 || pagadas.length > 0) && (
+        <div style={tarjeta}>
+          <div style={titulo}>Notas de crédito</div>
+          {abiertas.length === 0 && <div style={{ color: C.green, fontWeight: 700, fontSize: 14 }}>Estás al corriente 👏</div>}
+          {[...abiertas, ...(verPagadas ? pagadas : [])].map((n) => {
+            const debe = Number(n.balance_due || 0) > 0;
+            const vencida = debe && !!n.due_date && n.due_date < hoy;
+            return (
+              <div key={n.id} style={{ display: "flex", justifyContent: "space-between", gap: 8, borderTop: `1px solid ${C.line}`, paddingTop: 8, fontSize: 14 }}>
+                <div>
+                  <div style={{ fontWeight: 700 }}>Nota {n.note_number || ""} · {fechaCorta(n.note_date)}</div>
+                  <div style={{ color: vencida ? "#b3261e" : C.muted, fontWeight: vencida ? 700 : 400 }}>
+                    {debe ? (n.due_date ? `${vencida ? "Venció" : "Vence"} ${fechaCorta(n.due_date)}` : "Pendiente") : "Pagada"} · Total {dinero(Math.ceil(Number(n.total_amount || 0)))}
+                  </div>
+                </div>
+                <div style={{ textAlign: "right", fontWeight: 800, color: debe ? C.amberText : C.green, whiteSpace: "nowrap" }}>{debe ? dinero(Math.ceil(Number(n.balance_due || 0))) : "✓"}</div>
+              </div>
+            );
+          })}
+          {pagadas.length > 0 && (
+            <button onClick={() => setVerPagadas(!verPagadas)} style={{ minHeight: 40, border: 0, background: "none", color: C.primary, fontWeight: 700, cursor: "pointer" }}>
+              {verPagadas ? "Ocultar notas pagadas" : `Ver notas pagadas (${pagadas.length})`}
+            </button>
+          )}
+        </div>
+      )}
+
+      {pagos.length > 0 && (
+        <div style={tarjeta}>
+          <div style={titulo}>Mis últimos abonos</div>
+          {pagos.map((p) => (
+            <div key={p.id} style={{ display: "flex", justifyContent: "space-between", borderTop: `1px solid ${C.line}`, paddingTop: 8, fontSize: 14 }}>
+              <span>{fechaCorta(p.payment_date)} · {p.payment_method || ""}</span>
+              <b style={{ color: C.green }}>{dinero(Math.round(Number(p.amount || 0) * 100) / 100)}</b>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Historial */}
+      <div style={tarjeta}>
+        <div style={titulo}>Todos mis pedidos</div>
+        {hist.length === 0 && <div style={{ color: C.muted, fontSize: 14 }}>Todavía no tienes pedidos.</div>}
+        {hist.map((o) => {
+          const et = etiquetaPedido(o);
+          const items = (o.order_items || []).filter((it) => Number(it.price || 0) > 0 || it.product);
+          const ver = abierto === o.id;
+          return (
+            <div key={o.id} style={{ borderTop: `1px solid ${C.line}`, paddingTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
+              <button onClick={() => setAbierto(ver ? null : o.id)} style={{ border: 0, background: "none", padding: 0, textAlign: "left", cursor: "pointer", color: C.text, display: "flex", justifyContent: "space-between", gap: 8 }}>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontWeight: 800, fontSize: 15 }}>{fechaCorta(o.created_at, true)} · <span style={{ fontWeight: 500, color: C.muted, fontSize: 13 }}>{origenPedido(o.source)}</span></div>
+                  <div style={{ fontSize: 13, color: C.muted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: ver ? "normal" : "nowrap" }}>{items.map((i) => i.product).join(", ")}</div>
+                </div>
+                <div style={{ textAlign: "right", flexShrink: 0 }}>
+                  <div style={{ fontWeight: 800 }}>{dinero(Math.round(totalPedido(o)))}</div>
+                  <span style={{ fontSize: 12, fontWeight: 800, padding: "2px 8px", borderRadius: 10, background: et.fondo, color: et.color }}>{et.texto}</span>
+                </div>
+              </button>
+              {ver && (
+                <div style={{ background: C.soft, borderRadius: 12, padding: 10, display: "flex", flexDirection: "column", gap: 4, fontSize: 14 }}>
+                  {items.map((it, i) => {
+                    const pieza = it.is_fixed_price_piece || it.sale_type === "pieza";
+                    const q = pieza ? Number(it.quantity || 0) : Number(it.kilos || 0);
+                    return (
+                      <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                        <span>{it.product} · {pieza ? `${q} pza` : `${Number(q.toFixed(3))} kg`}</span>
+                        <span>{Number(it.price || 0) === 0 ? "Regalo" : dinero(Math.round(Number(it.price || 0) * q * 100) / 100)}</span>
+                      </div>
+                    );
+                  })}
+                  {Number(o.discount_amount || 0) > 0 && (
+                    <div style={{ display: "flex", justifyContent: "space-between", color: C.green }}><span>Descuento</span><span>−{dinero(Number(o.discount_amount))}</span></div>
+                  )}
+                  {o.status !== "cancelado" && (
+                    <button onClick={() => onRepetir(o)} style={{ marginTop: 6, minHeight: 44, borderRadius: 22, border: `1px solid ${C.primary}`, background: "#fff", color: C.primary, fontWeight: 800, cursor: "pointer" }}>Volver a pedir esto</button>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+        {hayMas && (
+          <button onClick={verMas} disabled={cargandoMas} style={{ minHeight: 46, borderRadius: 23, border: `1px solid ${C.line}`, background: C.soft, color: C.text, fontWeight: 700, cursor: "pointer" }}>
+            {cargandoMas ? "Cargando…" : "Ver pedidos anteriores"}
+          </button>
+        )}
+      </div>
+
+      <button onClick={onMisDatos} style={{ minHeight: 52, borderRadius: 26, border: `1px solid ${C.primary}`, background: "#fff", color: C.primary, fontWeight: 800, cursor: "pointer" }}>Editar mis datos (nombre y dirección)</button>
+      <a href={`tel:+52${TEL_CARNICERIA}`} style={{ textAlign: "center", color: C.primary, fontWeight: 700, padding: 6 }}>¿Dudas con tu cuenta? Llámanos · 441 118 5767</a>
+      <button onClick={onSalir} style={{ minHeight: 44, border: 0, background: "none", color: C.muted, fontWeight: 700, cursor: "pointer" }}>Cerrar sesión</button>
     </div>
   );
 }
