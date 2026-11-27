@@ -7,12 +7,13 @@
  * - Crea el pedido igual que /cliente (orders + order_items, source "cliente"),
  *   así Pedidos, Producción y Cobranza lo ven como siempre.
  * - "Mi cuenta": puntos, crédito, adeudo, notas, pagos e historial de TODOS los pedidos.
- * Es la única página para clientes: /tienda y /cliente redirigen aquí
- * (el portal anterior queda de respaldo en /cliente?clasico=1).
+ * - Recetas con "agregar ingredientes a mi bolsa".
+ * Es la única página para clientes: /tienda y /cliente redirigen aquí.
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getSupabaseClient } from "@/lib/supabase";
+import { RECIPES, type Recipe } from "@/lib/recetas";
 
 type Product = {
   id: string;
@@ -290,7 +291,7 @@ export default function PedirPage() {
   const [direccionGuardada, setDireccionGuardada] = useState("");
   const [pedidosApp, setPedidosApp] = useState<OrderRow[]>([]);
 
-  const [vista, setVista] = useState<"inicio" | "carrito" | "pedidos" | "cuenta" | "listo">("inicio");
+  const [vista, setVista] = useState<"inicio" | "carrito" | "pedidos" | "cuenta" | "recetas" | "listo">("inicio");
   const [categoria, setCategoria] = useState<string | null>(null);
   const [busqueda, setBusqueda] = useState("");
   const [detalle, setDetalle] = useState<Product | null>(null);
@@ -754,6 +755,12 @@ export default function PedirPage() {
           <div style={{ padding: 40, textAlign: "center", color: C.muted }}>Cargando la carnicería…</div>
         ) : vista === "listo" && ultimo ? (
           <Listo ultimo={ultimo} zona={zona} onSeguir={() => setVista("inicio")} onPedidos={() => setVista("cuenta")} />
+        ) : vista === "recetas" ? (
+          <Recetas
+            buscar={(m) => products.find((p) => p.name.toLowerCase().includes(m.toLowerCase()))}
+            precio={precio}
+            onAgregar={(lineas) => { lineas.forEach((l) => agregar(l.name, l.q)); setVista("carrito"); window.scrollTo(0, 0); }}
+          />
         ) : vista === "pedidos" || vista === "cuenta" ? (
           <MiCuenta
             customerId={customerId}
@@ -896,13 +903,14 @@ export default function PedirPage() {
                   </button>
                 )
               )}
-              <nav style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", textAlign: "center" }}>
+              <nav style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", textAlign: "center" }}>
                 {([
                   ["inicio", "Inicio"],
                   ["buscar", "Buscar"],
+                  ["recetas", "Recetas"],
                   ["cuenta", "Mi cuenta"],
                 ] as const).map(([id, label]) => {
-                  const activo = (id === "inicio" && vista === "inicio") || (id === "cuenta" && (vista === "cuenta" || vista === "pedidos"));
+                  const activo = (id === "inicio" && vista === "inicio") || (id === "recetas" && vista === "recetas") || (id === "cuenta" && (vista === "cuenta" || vista === "pedidos"));
                   return (
                     <button
                       key={id}
@@ -1612,6 +1620,7 @@ type HistRow = OrderRow & {
 };
 type NotaRow = {
   id: string;
+  cxc_note_items?: { product: string | null; quantity: number | null; unit: string | null; price: number | null; line_total: number | null }[];
   note_number: string | null;
   note_date: string | null;
   due_date: string | null;
@@ -1669,6 +1678,57 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
   const [cargandoMas, setCargandoMas] = useState(false);
   const [verPagadas, setVerPagadas] = useState(false);
   const [abierto, setAbierto] = useState<string | null>(null);
+  const [notaAbierta, setNotaAbierta] = useState<string | null>(null);
+  const [cobros, setCobros] = useState<Record<string, { amount: number; payment_method: string | null; created_at: string }[]>>({});
+  const [verClave, setVerClave] = useState(false);
+  const [clave1, setClave1] = useState("");
+  const [clave2, setClave2] = useState("");
+  const [msgClave, setMsgClave] = useState<{ ok: boolean; t: string } | null>(null);
+  const [guardandoClave, setGuardandoClave] = useState(false);
+
+  async function abrirPedido(id: string) {
+    const nuevo = abierto === id ? null : id;
+    setAbierto(nuevo);
+    if (nuevo && !cobros[nuevo]) {
+      const { data } = await supabase
+        .from("cash_movements")
+        .select("amount, payment_method, created_at, is_cancelled")
+        .eq("reference_id", nuevo)
+        .eq("type", "venta");
+      const vivos = ((data as { amount: number; payment_method: string | null; created_at: string; is_cancelled: boolean | null }[]) || []).filter((m) => !m.is_cancelled);
+      setCobros((c) => ({ ...c, [nuevo]: vivos }));
+    }
+  }
+
+  async function cambiarClave() {
+    setMsgClave(null);
+    if (clave1.length < 6) return setMsgClave({ ok: false, t: "Mínimo 6 caracteres." });
+    if (clave1 !== clave2) return setMsgClave({ ok: false, t: "Las dos contraseñas no son iguales." });
+    setGuardandoClave(true);
+    try {
+      const { data } = await supabase.auth.getSession();
+      const token = data?.session?.access_token;
+      if (!token) {
+        setMsgClave({ ok: false, t: "Tu sesión expiró. Vuelve a entrar." });
+      } else {
+        const res = await fetch("/api/portal/actualizar-mi-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ access_token: token, new_password: clave1 }),
+        });
+        const r = await res.json().catch(() => ({}));
+        if (!res.ok) setMsgClave({ ok: false, t: r?.error || "No se pudo cambiar." });
+        else {
+          setMsgClave({ ok: true, t: "Listo, ya puedes entrar con tu nueva contraseña ✅" });
+          setClave1("");
+          setClave2("");
+        }
+      }
+    } catch {
+      setMsgClave({ ok: false, t: "Error de conexión. Intenta de nuevo." });
+    }
+    setGuardandoClave(false);
+  }
 
   const SEL_PEDIDO = "id, created_at, status, delivery_status, delivery_date, source, payment_status, discount_amount, order_items(product, kilos, quantity, price, sale_type, is_fixed_price_piece)";
 
@@ -1685,7 +1745,7 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
     for (let desde = 0; desde < 20000; desde += 1000) {
       const { data } = await supabase
         .from("cxc_notes")
-        .select("id, note_number, note_date, due_date, total_amount, balance_due, status")
+        .select("id, note_number, note_date, due_date, total_amount, balance_due, status, cxc_note_items(product, quantity, unit, price, line_total)")
         .eq("customer_id", cid)
         .order("note_date", { ascending: false })
         .order("created_at", { ascending: false })
@@ -1795,14 +1855,28 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
             const debe = Number(n.balance_due || 0) > 0;
             const vencida = debe && !!n.due_date && n.due_date < hoy;
             return (
-              <div key={n.id} style={{ display: "flex", justifyContent: "space-between", gap: 8, borderTop: `1px solid ${C.line}`, paddingTop: 8, fontSize: 14 }}>
+              <div key={n.id} style={{ borderTop: `1px solid ${C.line}`, paddingTop: 8, fontSize: 14 }}>
+              <button onClick={() => setNotaAbierta(notaAbierta === n.id ? null : n.id)} style={{ width: "100%", border: 0, background: "none", padding: 0, textAlign: "left", cursor: "pointer", color: C.text, display: "flex", justifyContent: "space-between", gap: 8, fontSize: 14 }}>
                 <div>
                   <div style={{ fontWeight: 700 }}>Nota {n.note_number || ""} · {fechaCorta(n.note_date)}</div>
                   <div style={{ color: vencida ? "#b3261e" : C.muted, fontWeight: vencida ? 700 : 400 }}>
                     {debe ? (n.due_date ? `${vencida ? "Venció" : "Vence"} ${fechaCorta(n.due_date)}` : "Pendiente") : "Pagada"} · Total {dinero(Math.ceil(Number(n.total_amount || 0)))}
                   </div>
                 </div>
-                <div style={{ textAlign: "right", fontWeight: 800, color: debe ? C.amberText : C.green, whiteSpace: "nowrap" }}>{debe ? dinero(Math.ceil(Number(n.balance_due || 0))) : "✓"}</div>
+                <div style={{ textAlign: "right", fontWeight: 800, color: debe ? C.amberText : C.green, whiteSpace: "nowrap" }}>{debe ? dinero(Math.ceil(Number(n.balance_due || 0))) : "✓"} <span style={{ color: C.muted, fontWeight: 400 }}>{notaAbierta === n.id ? "▲" : "▼"}</span></div>
+              </button>
+              {notaAbierta === n.id && (
+                <div style={{ background: C.soft, borderRadius: 12, padding: 10, marginTop: 6, display: "flex", flexDirection: "column", gap: 4 }}>
+                  {(n.cxc_note_items || []).length === 0 && <div style={{ color: C.muted }}>Sin desglose.</div>}
+                  {(n.cxc_note_items || []).map((it, k) => (
+                    <div key={k} style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                      <span>{it.product} · {Number(Number(it.quantity || 0).toFixed(3))} {it.unit || ""}</span>
+                      <span>{dinero(Math.round(Number(it.line_total ?? Number(it.price || 0) * Number(it.quantity || 0)) * 100) / 100)}</span>
+                    </div>
+                  ))}
+                  {debe && <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 800, borderTop: `1px solid ${C.line}`, paddingTop: 4 }}><span>Te falta pagar</span><span>{dinero(Math.ceil(Number(n.balance_due || 0)))}</span></div>}
+                </div>
+              )}
               </div>
             );
           })}
@@ -1836,7 +1910,7 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
           const ver = abierto === o.id;
           return (
             <div key={o.id} style={{ borderTop: `1px solid ${C.line}`, paddingTop: 10, display: "flex", flexDirection: "column", gap: 6 }}>
-              <button onClick={() => setAbierto(ver ? null : o.id)} style={{ border: 0, background: "none", padding: 0, textAlign: "left", cursor: "pointer", color: C.text, display: "flex", justifyContent: "space-between", gap: 8 }}>
+              <button onClick={() => abrirPedido(o.id)} style={{ border: 0, background: "none", padding: 0, textAlign: "left", cursor: "pointer", color: C.text, display: "flex", justifyContent: "space-between", gap: 8 }}>
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontWeight: 800, fontSize: 15 }}>{fechaCorta(o.created_at, true)} · <span style={{ fontWeight: 500, color: C.muted, fontSize: 13 }}>{origenPedido(o.source)}</span></div>
                   <div style={{ fontSize: 13, color: C.muted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: ver ? "normal" : "nowrap" }}>{items.map((i) => i.product).join(", ")}</div>
@@ -1861,6 +1935,12 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
                   {Number(o.discount_amount || 0) > 0 && (
                     <div style={{ display: "flex", justifyContent: "space-between", color: C.green }}><span>Descuento</span><span>−{dinero(Number(o.discount_amount))}</span></div>
                   )}
+                  {(cobros[o.id] || []).map((m, k) => (
+                    <div key={k} style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, borderTop: `1px solid ${C.line}`, paddingTop: 4 }}>
+                      <span>Cobrado · {m.payment_method || ""}</span>
+                      <span>{dinero(Math.round(Number(m.amount || 0) * 100) / 100)}</span>
+                    </div>
+                  ))}
                   {o.status !== "cancelado" && (
                     <button onClick={() => onRepetir(o)} style={{ marginTop: 6, minHeight: 44, borderRadius: 22, border: `1px solid ${C.primary}`, background: "#fff", color: C.primary, fontWeight: 800, cursor: "pointer" }}>Volver a pedir esto</button>
                   )}
@@ -1877,8 +1957,96 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
       </div>
 
       <button onClick={onMisDatos} style={{ minHeight: 52, borderRadius: 26, border: `1px solid ${C.primary}`, background: "#fff", color: C.primary, fontWeight: 800, cursor: "pointer" }}>Editar mis datos (nombre y dirección)</button>
+      <div style={tarjeta}>
+        <button onClick={() => setVerClave(!verClave)} style={{ border: 0, background: "none", padding: 0, textAlign: "left", cursor: "pointer", color: C.text, fontWeight: 800, fontSize: 15, display: "flex", justifyContent: "space-between" }}>
+          <span>🔒 Contraseña (opcional)</span><span style={{ color: C.muted }}>{verClave ? "▲" : "▼"}</span>
+        </button>
+        {verClave && (
+          <>
+            <div style={{ fontSize: 13, color: C.muted }}>No es necesaria: siempre puedes entrar con un código por WhatsApp. Si prefieres una contraseña, ponla aquí.</div>
+            <input type="password" value={clave1} onChange={(e) => setClave1(e.target.value)} placeholder="Nueva contraseña (mínimo 6)" autoComplete="new-password" style={inputStyle} />
+            <input type="password" value={clave2} onChange={(e) => setClave2(e.target.value)} placeholder="Repítela" autoComplete="new-password" style={inputStyle} />
+            {msgClave && <div style={{ ...errorStyle, ...(msgClave.ok ? { background: C.greenSoft, color: "#1f5c3b" } : {}) }}>{msgClave.t}</div>}
+            <button onClick={cambiarClave} disabled={guardandoClave} style={{ minHeight: 48, borderRadius: 24, border: 0, background: C.primary, color: "#fff", fontWeight: 800, cursor: "pointer", opacity: guardandoClave ? 0.6 : 1 }}>{guardandoClave ? "Guardando…" : "Guardar contraseña"}</button>
+          </>
+        )}
+      </div>
       <a href={`tel:+52${TEL_CARNICERIA}`} style={{ textAlign: "center", color: C.primary, fontWeight: 700, padding: 6 }}>¿Dudas con tu cuenta? Llámanos · 441 118 5767</a>
       <button onClick={onSalir} style={{ minHeight: 44, border: 0, background: "none", color: C.muted, fontWeight: 700, cursor: "pointer" }}>Cerrar sesión</button>
+    </div>
+  );
+}
+
+// ───────────────────────── Recetas ─────────────────────────
+
+function Recetas({ buscar, precio, onAgregar }: { buscar: (match: string) => Product | undefined; precio: (p: Product) => number; onAgregar: (lineas: { name: string; q: number }[]) => void }) {
+  const [abierta, setAbierta] = useState<string | null>(null);
+  const [personas, setPersonas] = useState<Record<string, number>>({});
+
+  function lineas(r: Recipe, n: number) {
+    const out: { name: string; q: number; costo: number; etiqueta: string }[] = [];
+    for (const ing of r.ingredients) {
+      if (!ing.isFromStore) continue;
+      const p = buscar(ing.productMatch);
+      if (!p) continue;
+      const fijo = esFijo(p);
+      const q = fijo ? Math.max(1, Math.round(ing.kgPerPerson * n)) : Math.max(0.25, Math.round(ing.kgPerPerson * n * 4) / 4);
+      out.push({ name: p.name, q, costo: precio(p) * q, etiqueta: fijo ? `${q} pza` : kgTexto(q) });
+    }
+    return out;
+  }
+
+  return (
+    <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 14 }}>
+      <div>
+        <h1 style={{ margin: 0, fontSize: 24, fontWeight: 800 }}>Recetas para inspirarte</h1>
+        <div style={{ color: C.muted, fontSize: 14 }}>Elige cuántos son y te ponemos la carne justa en tu bolsa.</div>
+      </div>
+      {RECIPES.map((r) => {
+        const n = personas[r.id] || r.basePeople;
+        const ls = lineas(r, n);
+        const total = ls.reduce((a, l) => a + l.costo, 0);
+        const ver = abierta === r.id;
+        return (
+          <div key={r.id} style={{ background: C.card, borderRadius: 16, border: `1px solid ${C.line}`, overflow: "hidden" }}>
+            <button onClick={() => setAbierta(ver ? null : r.id)} style={{ width: "100%", border: 0, padding: 0, background: "none", cursor: "pointer", textAlign: "left", color: C.text }}>
+              <div style={{ height: 150, backgroundImage: `url(${r.image})`, backgroundSize: "cover", backgroundPosition: "center", backgroundColor: C.soft }} />
+              <div style={{ padding: "12px 14px", display: "flex", flexDirection: "column", gap: 4 }}>
+                <div style={{ fontWeight: 800, fontSize: 17 }}>{r.emoji} {r.title}</div>
+                <div style={{ fontSize: 14, color: C.muted }}>{r.description}</div>
+                <div style={{ fontSize: 13, color: C.muted }}>⏱ {r.time} · desde {dinero(Math.round(total))} para {n}</div>
+              </div>
+            </button>
+            {ver && (
+              <div style={{ padding: "0 14px 14px", display: "flex", flexDirection: "column", gap: 10 }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                  <span style={{ fontWeight: 700 }}>¿Para cuántos?</span>
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    <button aria-label="Menos personas" onClick={() => setPersonas({ ...personas, [r.id]: Math.max(1, n - 1) })} style={{ width: 40, height: 40, borderRadius: 20, border: `1px solid ${C.line}`, background: C.soft, fontSize: 20, cursor: "pointer" }}>−</button>
+                    <b style={{ minWidth: 24, textAlign: "center", fontSize: 17 }}>{n}</b>
+                    <button aria-label="Más personas" onClick={() => setPersonas({ ...personas, [r.id]: Math.min(60, n + 1) })} style={{ width: 40, height: 40, borderRadius: 20, border: 0, background: C.primary, color: "#fff", fontSize: 20, cursor: "pointer" }}>+</button>
+                  </div>
+                </div>
+                <div style={{ background: C.soft, borderRadius: 12, padding: 10, display: "flex", flexDirection: "column", gap: 4, fontSize: 14 }}>
+                  <div style={{ fontWeight: 800 }}>De la carnicería</div>
+                  {ls.map((l) => (
+                    <div key={l.name} style={{ display: "flex", justifyContent: "space-between" }}><span>{l.name} · {l.etiqueta}</span><span>aprox. {dinero(Math.round(l.costo))}</span></div>
+                  ))}
+                  {r.otherIngredients.length > 0 && <div style={{ color: C.muted, marginTop: 4 }}>Además: {r.otherIngredients.join(", ")}</div>}
+                </div>
+                <ol style={{ margin: 0, paddingLeft: 20, display: "flex", flexDirection: "column", gap: 4, fontSize: 14, lineHeight: 1.45 }}>
+                  {r.steps.map((st, k) => <li key={k}>{st}</li>)}
+                </ol>
+                {ls.length > 0 && (
+                  <button onClick={() => onAgregar(ls)} style={{ minHeight: 54, borderRadius: 27, border: 0, background: C.primary, color: "#fff", fontWeight: 800, fontSize: 15, cursor: "pointer" }}>
+                    Agregar a mi bolsa · aprox. {dinero(Math.round(total))}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

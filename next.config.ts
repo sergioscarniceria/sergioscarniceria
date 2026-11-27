@@ -6,11 +6,10 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["jspdf", "fflate"],
   // Una sola tienda para clientes: /pedir. Las ligas viejas (/tienda y /cliente,
   // incluidas las de PIN y las de regreso de Mercado Pago) llegan ahí con sus datos.
-  // El portal anterior sigue disponible como respaldo en /cliente?clasico=1.
   async redirects() {
     return [
       { source: "/tienda", destination: "/pedir", permanent: false },
-      { source: "/cliente", missing: [{ type: "query", key: "clasico" }], destination: "/pedir", permanent: false },
+      { source: "/cliente", destination: "/pedir", permanent: false },
     ];
   },
 };
