@@ -10,7 +10,7 @@ import { enviarCodigo, telefono10, twilioConfigurado, whatsappCodigosActivo } fr
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const purpose = body?.purpose === "recuperar" ? "recuperar" : body?.purpose === "registro" ? "registro" : null;
+    const purpose = body?.purpose === "recuperar" ? "recuperar" : body?.purpose === "registro" ? "registro" : body?.purpose === "acceso" ? "acceso" : null;
 
     if (!purpose) {
       return NextResponse.json({ error: "Solicitud inválida" }, { status: 400 });

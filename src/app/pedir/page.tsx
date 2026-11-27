@@ -1,0 +1,1392 @@
+"use client";
+
+/**
+ * Tienda en línea nueva (/pedir).
+ * - Se puede ver el catálogo y armar el pedido SIN iniciar sesión.
+ * - Al confirmar se pide nombre + celular y un código por WhatsApp.
+ * - Crea el pedido igual que /cliente (orders + order_items, source "cliente"),
+ *   así Pedidos, Producción y Cobranza lo ven como siempre.
+ * El portal anterior (/cliente) sigue igual para cuenta, crédito y tickets.
+ */
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { getSupabaseClient } from "@/lib/supabase";
+
+type Product = {
+  id: string;
+  name: string;
+  price: number;
+  category?: string | null;
+  fixed_piece_price?: number | null;
+  image_url?: string | null;
+  is_excluded_from_discount?: boolean | null;
+  availability?: "siempre" | "sobre_pedido" | null;
+  agotado_fecha?: string | null;
+};
+
+type CartLine = {
+  name: string;
+  qty: number; // kilos, o piezas si fixed
+  fixed: boolean;
+  prep?: string;
+};
+
+type OrderItemRow = {
+  product: string;
+  kilos: number | null;
+  quantity: number | null;
+  price: number | null;
+  sale_type: string | null;
+  is_fixed_price_piece: boolean | null;
+};
+
+type OrderRow = {
+  id: string;
+  created_at: string;
+  status: string;
+  delivery_status: string | null;
+  delivery_date: string | null;
+  order_items: OrderItemRow[];
+};
+
+type Zona = "recoger" | "ezequiel" | "tequisquiapan" | "sanjuan" | "cadereyta";
+type Pago = "tienda" | "transferencia" | "mercadopago";
+
+const C = {
+  bg: "#f7f1e8",
+  soft: "#fbf8f3",
+  card: "#ffffff",
+  line: "rgba(92,27,17,0.12)",
+  text: "#3b1c16",
+  muted: "#7a5a52",
+  primary: "#7b2218",
+  primarySoft: "#fbeee9",
+  green: "#1f7a4d",
+  greenSoft: "#e8f3ec",
+  amberSoft: "#fff4e0",
+  amberLine: "#e8c48a",
+  amberText: "#6b4206",
+  photo: "#e9d8c4",
+};
+
+const TEL_CARNICERIA = "4411185767";
+const CARRITO_KEY = "sergios_carrito_v1";
+const REGALO = { producto: "Pastor", kilos: 0.5 };
+const PEDIDOS_PARA_REGALO = 6;
+
+const ZONAS: { id: Zona; label: string }[] = [
+  { id: "recoger", label: "Paso por él a la carnicería" },
+  { id: "ezequiel", label: "A domicilio · Ezequiel Montes" },
+  { id: "tequisquiapan", label: "A domicilio · Tequisquiapan" },
+  { id: "sanjuan", label: "A domicilio · San Juan del Río" },
+  { id: "cadereyta", label: "A domicilio · Cadereyta" },
+];
+
+const PAGOS: { id: Pago; label: string; sub: string }[] = [
+  { id: "tienda", label: "Al recoger o recibir", sub: "Efectivo o tarjeta" },
+  { id: "transferencia", label: "Transferencia", sub: "Te mandamos los datos por WhatsApp" },
+  { id: "mercadopago", label: "Mercado Pago", sub: "Te mandamos el link con el total exacto" },
+];
+
+const PAQUETES: { id: string; nombre: string; para: string; items: { p: string; q: number }[] }[] = [
+  {
+    id: "asada4",
+    nombre: "Carne asada para 4",
+    para: "Arrachera, costilla, chorizo, tortillas y salsa",
+    items: [
+      { p: "Arrachera", q: 0.5 },
+      { p: "Costilla para asar", q: 0.5 },
+      { p: "Chorizo argentino", q: 0.25 },
+      { p: "Tortillas", q: 1 },
+      { p: "Salsa Chapoli", q: 1 },
+    ],
+  },
+  {
+    id: "asada8",
+    nombre: "Carne asada para 8",
+    para: "El doble, para la reunión",
+    items: [
+      { p: "Arrachera", q: 1 },
+      { p: "Costilla para asar", q: 1 },
+      { p: "Chorizo argentino", q: 0.5 },
+      { p: "Tortillas", q: 2 },
+      { p: "Salsa Chapoli", q: 2 },
+    ],
+  },
+  {
+    id: "barbacoa6",
+    nombre: "Barbacoa para 6",
+    para: "2 kg de carne para barbacoa",
+    items: [{ p: "Carne para barbacoa", q: 2 }],
+  },
+  {
+    id: "quincena",
+    nombre: "Despensa de la quincena",
+    para: "Bistec, molida y costilla de cerdo",
+    items: [
+      { p: "Bistec de res", q: 1 },
+      { p: "Molida de Res", q: 1 },
+      { p: "Costilla de cerdo", q: 1 },
+    ],
+  },
+];
+
+const ORDEN_CATEGORIAS = [
+  "Carne para asar",
+  "Res",
+  "Cerdo",
+  "Pollos y Mariscos",
+  "Preparados",
+  "Embutidos",
+  "Para caldo",
+  "Complementos",
+  "Comida",
+];
+
+const CATS_CON_CORTE = new Set(["Res", "Carne para asar", "Cerdo"]);
+const PREPARACIONES = ["Delgadito", "Grueso", "Para milanesa", "En trocitos", "Molido"];
+
+// ───────────────────────── utilidades ─────────────────────────
+
+function ahoraMX() {
+  const s = new Date().toLocaleString("en-US", { timeZone: "America/Mexico_City" });
+  return new Date(s);
+}
+function fechaISO(d: Date) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${dd}`;
+}
+function hoyMX() {
+  return fechaISO(ahoraMX());
+}
+function minutos(d: Date) {
+  return d.getHours() * 60 + d.getMinutes();
+}
+const APERTURA = 7 * 60 + 30;
+function cierre(d: Date) {
+  const dia = d.getDay(); // 0 domingo, 3 miércoles
+  return dia === 0 || dia === 3 ? 15 * 60 : 15 * 60 + 30;
+}
+function horaTexto(min: number) {
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  const h12 = h > 12 ? h - 12 : h;
+  return `${h12}:${String(m).padStart(2, "0")} ${h >= 12 ? "pm" : "am"}`;
+}
+const DIAS = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+
+type Plan = { fecha: string; hoy: boolean; titulo: string; detalle: string; tarde: boolean };
+
+function planEntrega(zona: Zona): Plan {
+  const ahora = ahoraMX();
+  const min = minutos(ahora);
+  const corte = cierre(ahora) - 30;
+  const manana = new Date(ahora);
+  manana.setDate(manana.getDate() + 1);
+  const diaManana = DIAS[manana.getDay()];
+  const antesDeAbrir = min < APERTURA;
+
+  if (zona === "tequisquiapan" || zona === "sanjuan" || zona === "cadereyta") {
+    if (min < 12 * 60) {
+      return { fecha: fechaISO(ahora), hoy: true, titulo: "Sale hoy en la ruta de mediodía", detalle: "Gratis · llega por la tarde", tarde: false };
+    }
+    return { fecha: fechaISO(manana), hoy: false, titulo: `Sale el ${diaManana} en la ruta de mediodía`, detalle: "La ruta de hoy ya salió a las 12:00", tarde: true };
+  }
+
+  const mismoDia = min <= corte;
+  if (zona === "ezequiel") {
+    if (mismoDia) {
+      return {
+        fecha: fechaISO(ahora),
+        hoy: true,
+        titulo: antesDeAbrir ? "Te lo llevamos en cuanto abramos" : "Llega en unos 40 minutos",
+        detalle: antesDeAbrir ? "Abrimos a las 7:30 am · envío gratis" : "Envío gratis",
+        tarde: false,
+      };
+    }
+    return { fecha: fechaISO(manana), hoy: false, titulo: `Te lo llevamos el ${diaManana} por la mañana`, detalle: "Hoy ya no alcanza a salir", tarde: true };
+  }
+
+  if (mismoDia) {
+    return {
+      fecha: fechaISO(ahora),
+      hoy: true,
+      titulo: antesDeAbrir ? "Listo desde las 8:30 am" : "Listo en 1 hora aprox.",
+      detalle: `Pasa antes de las ${horaTexto(cierre(ahora))}`,
+      tarde: false,
+    };
+  }
+  return { fecha: fechaISO(manana), hoy: false, titulo: `Listo el ${diaManana} desde las 8:30 am`, detalle: "Hoy ya no alcanzamos a prepararlo", tarde: true };
+}
+
+function estadoTienda() {
+  const ahora = ahoraMX();
+  const min = minutos(ahora);
+  const c = cierre(ahora);
+  if (min < APERTURA) return { abierto: false, texto: "Abrimos hoy a las 7:30 am · Envío gratis" };
+  if (min >= c) return { abierto: false, texto: "Ya cerramos · tu pedido sale mañana · Envío gratis" };
+  return { abierto: true, texto: `Abierto hasta las ${horaTexto(c)} · Envío gratis por apertura` };
+}
+
+function dinero(n: number) {
+  return "$" + n.toLocaleString("es-MX", { minimumFractionDigits: n % 1 === 0 ? 0 : 2, maximumFractionDigits: 2 });
+}
+function kgTexto(q: number) {
+  if (q === 0.25) return "¼ kg";
+  if (q === 0.5) return "½ kg";
+  if (q === 0.75) return "¾ kg";
+  if (q === 1.5) return "1½ kg";
+  return `${Number(q.toFixed(3))} kg`;
+}
+function esFijo(p: Product) {
+  return Number(p.fixed_piece_price || 0) > 0;
+}
+function precioBase(p: Product) {
+  const fijo = Number(p.fixed_piece_price || 0);
+  if (fijo > 0) return fijo;
+  return Number(p.price || 0);
+}
+function agotadoHoy(p: Product) {
+  return !!p.agotado_fecha && p.agotado_fecha === hoyMX();
+}
+
+// ───────────────────────── página ─────────────────────────
+
+export default function PedirPage() {
+  const supabase = getSupabaseClient();
+
+  const [products, setProducts] = useState<Product[]>([]);
+  const [top, setTop] = useState<string[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [cart, setCart] = useState<CartLine[]>([]);
+  const [cartLoaded, setCartLoaded] = useState(false);
+
+  const [userId, setUserId] = useState<string | null>(null);
+  const [customerId, setCustomerId] = useState<string | null>(null);
+  const [nombre, setNombre] = useState("");
+  const [esMayoreo, setEsMayoreo] = useState(false);
+  const [direccionGuardada, setDireccionGuardada] = useState("");
+  const [pedidosApp, setPedidosApp] = useState<OrderRow[]>([]);
+
+  const [vista, setVista] = useState<"inicio" | "carrito" | "pedidos" | "listo">("inicio");
+  const [categoria, setCategoria] = useState<string | null>(null);
+  const [busqueda, setBusqueda] = useState("");
+  const [detalle, setDetalle] = useState<Product | null>(null);
+  const [showLogin, setShowLogin] = useState<null | "menu" | "checkout">(null);
+
+  const [zona, setZona] = useState<Zona>("recoger");
+  const [direccion, setDireccion] = useState("");
+  const [pago, setPago] = useState<Pago>("tienda");
+  const [notas, setNotas] = useState("");
+  const [enviando, setEnviando] = useState(false);
+  const [error, setError] = useState("");
+  const [ultimo, setUltimo] = useState<{ plan: Plan; regalo: boolean; nombre: string } | null>(null);
+
+  const buscarRef = useRef<HTMLInputElement>(null);
+
+  // ── carga inicial
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(CARRITO_KEY);
+      if (raw) setCart(JSON.parse(raw) as CartLine[]);
+    } catch {
+      /* sin carrito guardado */
+    }
+    setCartLoaded(true);
+    cargarTodo();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!cartLoaded) return;
+    try {
+      localStorage.setItem(CARRITO_KEY, JSON.stringify(cart));
+    } catch {
+      /* almacenamiento lleno o bloqueado */
+    }
+  }, [cart, cartLoaded]);
+
+  async function cargarTodo() {
+    setLoading(true);
+    const [{ data: prods }] = await Promise.all([
+      supabase
+        .from("products")
+        .select("id, name, price, category, fixed_piece_price, image_url, is_excluded_from_discount, availability, agotado_fecha")
+        .eq("is_active", true)
+        .eq("visible_online", true)
+        .order("name", { ascending: true }),
+    ]);
+    setProducts((prods as Product[]) || []);
+    cargarTop();
+    await cargarSesion();
+    setLoading(false);
+  }
+
+  async function cargarTop() {
+    const desde = new Date();
+    desde.setDate(desde.getDate() - 60);
+    const { data } = await supabase
+      .from("order_items")
+      .select("product")
+      .gte("created_at", desde.toISOString())
+      .limit(3000);
+    const cuenta: Record<string, number> = {};
+    for (const r of (data as { product: string }[]) || []) {
+      if (r.product) cuenta[r.product] = (cuenta[r.product] || 0) + 1;
+    }
+    setTop(Object.entries(cuenta).sort((a, b) => b[1] - a[1]).map(([n]) => n));
+  }
+
+  async function cargarSesion() {
+    const { data } = await supabase.auth.getUser();
+    const u = data?.user;
+    if (!u) {
+      setUserId(null);
+      setCustomerId(null);
+      return;
+    }
+    const { data: perfil } = await supabase
+      .from("customer_profiles")
+      .select("customer_id, full_name, customer_type")
+      .eq("id", u.id)
+      .maybeSingle();
+    if (!perfil?.customer_id) {
+      // Sesión de empleado u otra: la tienda funciona como invitado.
+      setUserId(null);
+      setCustomerId(null);
+      return;
+    }
+    setUserId(u.id);
+    setCustomerId(perfil.customer_id);
+    setEsMayoreo(perfil.customer_type === "mayoreo");
+    const { data: cli } = await supabase
+      .from("customers")
+      .select("name, address, customer_type")
+      .eq("id", perfil.customer_id)
+      .maybeSingle();
+    setNombre((cli?.name || perfil.full_name || "").split(" ")[0] || "");
+    setEsMayoreo((cli?.customer_type || perfil.customer_type) === "mayoreo");
+    setDireccionGuardada(cli?.address || "");
+    setDireccion((d) => d || cli?.address || "");
+    const { data: ords } = await supabase
+      .from("orders")
+      .select("id, created_at, status, delivery_status, delivery_date, order_items(product, kilos, quantity, price, sale_type, is_fixed_price_piece)")
+      .eq("customer_id", perfil.customer_id)
+      .eq("source", "cliente")
+      .order("created_at", { ascending: false })
+      .limit(20);
+    setPedidosApp((ords as OrderRow[]) || []);
+  }
+
+  // ── precios y catálogo
+  const porNombre = useMemo(() => {
+    const m = new Map<string, Product>();
+    for (const p of products) m.set(p.name.trim().toLowerCase(), p);
+    return m;
+  }, [products]);
+
+  function prod(nombreP: string) {
+    return porNombre.get(nombreP.trim().toLowerCase());
+  }
+
+  function precio(p: Product) {
+    const base = precioBase(p);
+    if (esMayoreo && !p.is_excluded_from_discount) return Number((base * 0.9).toFixed(2));
+    return base;
+  }
+
+  function lineaTotal(l: CartLine) {
+    const p = prod(l.name);
+    if (!p) return 0;
+    return precio(p) * l.qty;
+  }
+
+  const totalCarrito = cart.reduce((a, l) => a + lineaTotal(l), 0);
+  const piezasCarrito = cart.length;
+
+  const categorias = useMemo(() => {
+    const set = new Set(products.map((p) => p.category || "Otros"));
+    return Array.from(set).sort((a, b) => {
+      const ia = ORDEN_CATEGORIAS.indexOf(a);
+      const ib = ORDEN_CATEGORIAS.indexOf(b);
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    });
+  }, [products]);
+
+  const masPedidos = useMemo(() => {
+    const out: Product[] = [];
+    for (const n of top) {
+      const p = prod(n);
+      if (p && !esFijo(p) && precio(p) > 0 && !out.includes(p)) out.push(p);
+      if (out.length >= 6) break;
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [top, porNombre, esMayoreo]);
+
+  const paquetes = useMemo(
+    () =>
+      PAQUETES.filter((pq) => pq.items.every((i) => prod(i.p))).map((pq) => ({
+        ...pq,
+        total: pq.items.reduce((a, i) => a + precio(prod(i.p)!) * i.q, 0),
+      })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [porNombre, esMayoreo]
+  );
+
+  const listaFiltrada = useMemo(() => {
+    const q = busqueda.trim().toLowerCase();
+    return products.filter((p) => {
+      if (precio(p) <= 0) return false;
+      if (q) return p.name.toLowerCase().includes(q);
+      if (categoria) return (p.category || "Otros") === categoria;
+      return false;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [products, busqueda, categoria, esMayoreo]);
+
+  const ultimoPedido = pedidosApp[0];
+  const pedidosParaLealtad = pedidosApp.filter((o) => o.status !== "cancelado").length;
+  const tocaRegalo = !userId || pedidosParaLealtad === 0 || pedidosParaLealtad % PEDIDOS_PARA_REGALO === PEDIDOS_PARA_REGALO - 1;
+
+  // ── carrito
+  function agregar(nombreP: string, qty: number, prep?: string) {
+    const p = prod(nombreP);
+    if (!p || qty <= 0) return;
+    const fixed = esFijo(p);
+    setCart((c) => {
+      const i = c.findIndex((l) => l.name === p.name && (l.prep || "") === (prep || ""));
+      if (i >= 0) {
+        const copia = [...c];
+        copia[i] = { ...copia[i], qty: Number((copia[i].qty + qty).toFixed(3)) };
+        return copia;
+      }
+      return [...c, { name: p.name, qty, fixed, prep }];
+    });
+  }
+  function cambiar(i: number, delta: number) {
+    setCart((c) => {
+      const copia = [...c];
+      const l = copia[i];
+      const paso = l.fixed ? 1 : 0.25;
+      const nuevo = Number((l.qty + delta * paso).toFixed(3));
+      if (nuevo <= 0) copia.splice(i, 1);
+      else copia[i] = { ...l, qty: nuevo };
+      return copia;
+    });
+  }
+  function repetir(o: OrderRow) {
+    for (const it of o.order_items || []) {
+      if (Number(it.price || 0) === 0) continue; // regalos no se repiten
+      const p = prod(it.product);
+      if (!p) continue;
+      const q = it.is_fixed_price_piece || it.sale_type === "pieza" ? Number(it.quantity || it.kilos || 1) : Number(it.kilos || 0);
+      if (q > 0) agregar(p.name, q);
+    }
+    setVista("carrito");
+  }
+
+  // ── confirmar pedido
+  async function confirmar() {
+    setError("");
+    if (cart.length === 0) return;
+    const agotados = cart.filter((l) => {
+      const p = prod(l.name);
+      return !p || agotadoHoy(p);
+    });
+    if (agotados.length > 0) {
+      setError(`Se agotó por hoy: ${agotados.map((l) => l.name).join(", ")}. Quítalo para continuar.`);
+      return;
+    }
+    if (zona !== "recoger" && !direccion.trim()) {
+      setError("Escribe la dirección de entrega.");
+      return;
+    }
+    if (!userId || !customerId) {
+      setShowLogin("checkout");
+      return;
+    }
+    await crearPedido(userId, customerId);
+  }
+
+  async function crearPedido(uid: string, cid: string, nombreCliente?: string) {
+    setEnviando(true);
+    setError("");
+    const plan = planEntrega(zona);
+    const zonaLabel = ZONAS.find((z) => z.id === zona)!.label;
+    const direccionFinal = zona === "recoger" ? "recoge su pedido en carniceria" : `${direccion.trim()} · ${zonaLabel.replace("A domicilio · ", "")}`;
+
+    if (zona !== "recoger" && direccion.trim() !== direccionGuardada) {
+      await supabase.from("customers").update({ address: direccion.trim() }).eq("id", cid);
+    }
+
+    // ¿Le toca el regalo? (primer pedido por la app, o cada 6 pedidos)
+    const { data: previos } = await supabase
+      .from("orders")
+      .select("id")
+      .eq("customer_id", cid)
+      .eq("source", "cliente")
+      .neq("status", "cancelado");
+    const n = (previos || []).length;
+    const regalo = n === 0 || n % PEDIDOS_PARA_REGALO === PEDIDOS_PARA_REGALO - 1;
+    const regaloProd = prod(REGALO.producto);
+
+    const pagoLabel = PAGOS.find((x) => x.id === pago)!.label;
+    const preparaciones = cart.filter((l) => l.prep).map((l) => `${l.name}: ${l.prep}`);
+    const partesNota = [
+      "🛒 Pedido de la tienda en línea",
+      `Pago: ${pagoLabel}`,
+      `Entrega: ${plan.titulo}`,
+      preparaciones.length ? `Preparación: ${preparaciones.join(" · ")}` : "",
+      regalo && regaloProd ? `🎁 REGALO ${n === 0 ? "PRIMER PEDIDO" : "LEALTAD"}: ½ kg de ${REGALO.producto} SIN COSTO` : "",
+      notas.trim() ? `Nota del cliente: ${notas.trim()}` : "",
+    ].filter(Boolean);
+
+    const { data: nombreRow } = await supabase.from("customers").select("name").eq("id", cid).maybeSingle();
+
+    const { data: order, error: errOrder } = await supabase
+      .from("orders")
+      .insert([
+        {
+          customer_id: cid,
+          customer_profile_id: uid,
+          customer_name: nombreRow?.name || nombreCliente || nombre || "Cliente tienda en línea",
+          status: "nuevo",
+          source: "cliente",
+          notes: partesNota.join(" | "),
+          delivery_address: direccionFinal,
+          delivery_date: plan.fecha,
+          delivery_status: "pendiente",
+          captured_by: "Cliente",
+        },
+      ])
+      .select("id")
+      .single();
+
+    if (errOrder || !order) {
+      console.error(errOrder);
+      setError("No se pudo enviar tu pedido. Intenta de nuevo o llámanos al 441 118 5767.");
+      setEnviando(false);
+      return;
+    }
+
+    const items = cart.map((l) => {
+      const p = prod(l.name)!;
+      return {
+        order_id: order.id,
+        product: p.name,
+        kilos: l.fixed ? 0 : l.qty,
+        price: precio(p),
+        sale_type: l.fixed ? "pieza" : "kg",
+        is_fixed_price_piece: l.fixed,
+        quantity: l.fixed ? l.qty : null,
+      };
+    });
+    if (regalo && regaloProd) {
+      items.push({
+        order_id: order.id,
+        product: regaloProd.name,
+        kilos: REGALO.kilos,
+        price: 0,
+        sale_type: "kg",
+        is_fixed_price_piece: false,
+        quantity: null,
+      });
+    }
+
+    const { error: errItems } = await supabase.from("order_items").insert(items);
+    if (errItems) {
+      console.error(errItems);
+      await supabase.from("orders").update({ status: "cancelado", cancel_reason: "Falló el guardado de artículos (tienda en línea)" }).eq("id", order.id);
+      setError("No se pudo enviar tu pedido. Intenta de nuevo o llámanos al 441 118 5767.");
+      setEnviando(false);
+      return;
+    }
+
+    setUltimo({ plan, regalo: Boolean(regalo && regaloProd), nombre: nombreCliente || nombre });
+    setCart([]);
+    setNotas("");
+    setEnviando(false);
+    setVista("listo");
+    cargarSesion();
+    window.scrollTo(0, 0);
+  }
+
+  async function salir() {
+    await supabase.auth.signOut();
+    setUserId(null);
+    setCustomerId(null);
+    setNombre("");
+    setPedidosApp([]);
+    setEsMayoreo(false);
+  }
+
+  const tienda = estadoTienda();
+  const planActual = planEntrega(zona);
+
+  // ───────────────────────── UI ─────────────────────────
+
+  const wrap: React.CSSProperties = { maxWidth: 560, margin: "0 auto", minHeight: "100vh", background: C.bg, color: C.text, fontFamily: "system-ui, -apple-system, 'Segoe UI', sans-serif", paddingBottom: 150 };
+  const h2: React.CSSProperties = { margin: 0, fontSize: 20, fontWeight: 800 };
+  const chip = (on: boolean): React.CSSProperties => ({
+    minHeight: 40,
+    padding: "0 14px",
+    borderRadius: 20,
+    border: on ? `2px solid ${C.primary}` : `1px solid ${C.line}`,
+    background: on ? C.primarySoft : C.card,
+    color: on ? C.primary : C.text,
+    fontWeight: on ? 700 : 500,
+    fontSize: 14,
+    cursor: "pointer",
+    whiteSpace: "nowrap",
+  });
+  const btnPrimario: React.CSSProperties = { width: "100%", minHeight: 56, borderRadius: 28, border: 0, background: C.primary, color: "#fff", fontSize: 16, fontWeight: 800, cursor: "pointer" };
+
+  return (
+    <div style={{ background: C.bg, minHeight: "100vh" }}>
+      <div style={wrap}>
+        {/* Encabezado */}
+        <header style={{ position: "sticky", top: 0, zIndex: 20, background: C.soft, borderBottom: `1px solid ${C.line}` }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 16px" }}>
+            <button onClick={() => { setVista("inicio"); setCategoria(null); setBusqueda(""); }} style={{ border: 0, background: "none", padding: 0, cursor: "pointer", display: "flex", alignItems: "center", gap: 8 }} aria-label="Inicio">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/logo-sm.png" alt="Sergio's Carnicería" style={{ height: 40, width: "auto" }} />
+            </button>
+            {userId ? (
+              <button onClick={() => setShowLogin("menu")} style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44, padding: "0 12px 0 6px", borderRadius: 22, border: `1px solid ${C.line}`, background: C.card, cursor: "pointer", color: C.text }}>
+                <span style={{ width: 32, height: 32, borderRadius: 16, background: C.primary, color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800 }}>{(nombre || "?").charAt(0).toUpperCase()}</span>
+                <span style={{ fontSize: 14, fontWeight: 600 }}>{nombre || "Mi cuenta"}</span>
+              </button>
+            ) : (
+              <button onClick={() => setShowLogin("menu")} style={{ display: "flex", alignItems: "center", gap: 6, minHeight: 44, padding: "0 14px", borderRadius: 22, border: `1px solid ${C.line}`, background: C.card, cursor: "pointer", color: C.text, fontSize: 14, fontWeight: 600 }}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 4-6 8-6s8 2 8 6" /></svg>
+                Iniciar sesión
+              </button>
+            )}
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 16px", background: tienda.abierto ? C.greenSoft : C.amberSoft, color: tienda.abierto ? "#1f5c3b" : C.amberText, fontSize: 13, fontWeight: 600 }}>
+            <span style={{ width: 8, height: 8, borderRadius: 4, background: tienda.abierto ? C.green : "#c98500", flexShrink: 0 }} />
+            {tienda.texto}
+          </div>
+        </header>
+
+        {loading ? (
+          <div style={{ padding: 40, textAlign: "center", color: C.muted }}>Cargando la carnicería…</div>
+        ) : vista === "listo" && ultimo ? (
+          <Listo ultimo={ultimo} zona={zona} onSeguir={() => setVista("inicio")} onPedidos={() => setVista("pedidos")} />
+        ) : vista === "pedidos" ? (
+          <MisPedidos
+            logged={Boolean(userId)}
+            pedidos={pedidosApp}
+            onEntrar={() => setShowLogin("menu")}
+            onRepetir={repetir}
+            totalDe={(o) => (o.order_items || []).reduce((a, it) => a + Number(it.price || 0) * Number(it.is_fixed_price_piece ? it.quantity || 0 : it.kilos || 0), 0)}
+          />
+        ) : vista === "carrito" ? (
+          <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 16 }}>
+            <h1 style={{ margin: 0, fontSize: 24, fontWeight: 800 }}>Tu pedido</h1>
+            {cart.length === 0 ? (
+              <div style={{ padding: 24, background: C.card, borderRadius: 16, textAlign: "center", color: C.muted }}>
+                Tu bolsa está vacía.
+                <div style={{ marginTop: 12 }}>
+                  <button onClick={() => setVista("inicio")} style={{ ...chip(true) }}>Ver la carne</button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  {cart.map((l, i) => {
+                    const p = prod(l.name);
+                    return (
+                      <div key={l.name + (l.prep || "") + i} style={{ background: C.card, borderRadius: 14, border: `1px solid ${C.line}`, padding: 10, display: "flex", gap: 10, alignItems: "center" }}>
+                        <Foto p={p} size={52} />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontWeight: 700, fontSize: 15 }}>{l.name}</div>
+                          <div style={{ fontSize: 13, color: C.muted }}>{l.fixed ? `${l.qty} pza` : kgTexto(l.qty)}{l.prep ? ` · ${l.prep}` : ""}</div>
+                          <div style={{ fontSize: 14, fontWeight: 700, marginTop: 2 }}>{l.fixed ? "" : "aprox. "}{dinero(lineaTotal(l))}</div>
+                        </div>
+                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                          <button aria-label="Menos" onClick={() => cambiar(i, -1)} style={{ width: 40, height: 40, borderRadius: 20, border: `1px solid ${C.line}`, background: C.soft, fontSize: 20, cursor: "pointer" }}>−</button>
+                          <button aria-label="Más" onClick={() => cambiar(i, 1)} style={{ width: 40, height: 40, borderRadius: 20, border: 0, background: C.primary, color: "#fff", fontSize: 20, cursor: "pointer" }}>+</button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {tocaRegalo && prod(REGALO.producto) && (
+                    <div style={{ background: C.greenSoft, color: "#1f5c3b", borderRadius: 14, padding: "12px 14px", fontSize: 14, fontWeight: 600 }}>
+                      🎁 {userId && pedidosParaLealtad > 0 ? "Te toca regalo de lealtad" : "Regalo de primer pedido"}: ½ kg de {REGALO.producto} va gratis en tu bolsa.
+                    </div>
+                  )}
+                </div>
+
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  <div style={{ fontWeight: 800, fontSize: 17 }}>¿Cómo lo quieres?</div>
+                  {ZONAS.map((z) => (
+                    <button key={z.id} onClick={() => setZona(z.id)} style={{ ...chip(zona === z.id), minHeight: 52, borderRadius: 14, textAlign: "left", padding: "0 14px" }}>{z.label}</button>
+                  ))}
+                  {zona !== "recoger" && (
+                    <>
+                      <label htmlFor="dir" style={{ fontSize: 14, fontWeight: 600, marginTop: 4 }}>Dirección de entrega</label>
+                      <input id="dir" value={direccion} onChange={(e) => setDireccion(e.target.value)} placeholder="Calle, número, colonia y una referencia" style={inputStyle} />
+                    </>
+                  )}
+                  <div style={{ background: planActual.tarde ? C.amberSoft : C.greenSoft, border: `1px solid ${planActual.tarde ? C.amberLine : "transparent"}`, borderRadius: 14, padding: "12px 14px" }}>
+                    <div style={{ fontWeight: 800, color: planActual.tarde ? C.amberText : "#1f5c3b" }}>{planActual.titulo}</div>
+                    <div style={{ fontSize: 13, color: C.muted }}>{planActual.detalle}</div>
+                    {planActual.tarde && (
+                      <a href={`tel:+52${TEL_CARNICERIA}`} style={{ display: "inline-block", marginTop: 8, color: C.primary, fontWeight: 800, fontSize: 14 }}>¿Lo necesitas hoy? Llámanos · 441 118 5767</a>
+                    )}
+                  </div>
+                </div>
+
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  <div style={{ fontWeight: 800, fontSize: 17 }}>¿Cómo pagas?</div>
+                  {PAGOS.map((x) => (
+                    <button key={x.id} onClick={() => setPago(x.id)} style={{ ...chip(pago === x.id), minHeight: 58, borderRadius: 14, textAlign: "left", padding: "8px 14px", display: "flex", flexDirection: "column", justifyContent: "center" }}>
+                      <span style={{ fontWeight: 700 }}>{x.label}</span>
+                      <span style={{ fontSize: 12, color: C.muted, fontWeight: 400 }}>{x.sub}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <label htmlFor="notas" style={{ fontSize: 14, fontWeight: 600 }}>Algo más para el carnicero (opcional)</label>
+                  <input id="notas" value={notas} onChange={(e) => setNotas(e.target.value)} placeholder="Ej. sin grasa, en bolsas de ½ kg" style={inputStyle} />
+                </div>
+
+                <div style={{ background: C.card, borderRadius: 14, border: `1px solid ${C.line}`, padding: 14, display: "flex", flexDirection: "column", gap: 6, fontSize: 15 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between" }}><span>Productos (aprox.)</span><span>{dinero(totalCarrito)}</span></div>
+                  <div style={{ display: "flex", justifyContent: "space-between" }}><span>Envío</span><span style={{ color: C.green, fontWeight: 700 }}>Gratis</span></div>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 19, fontWeight: 800, borderTop: `1px solid ${C.line}`, paddingTop: 8 }}><span>Total aprox.</span><span>{dinero(totalCarrito)}</span></div>
+                  <div style={{ fontSize: 12, color: C.muted }}>La carne se pesa al prepararla. Te mandamos por WhatsApp el peso y el total exacto; si cambia más de 10%, te preguntamos antes.</div>
+                </div>
+
+                {error && <div style={errorStyle}>{error}</div>}
+              </>
+            )}
+          </div>
+        ) : (
+          <Inicio
+            nombre={nombre}
+            logged={Boolean(userId)}
+            ultimoPedido={ultimoPedido}
+            pedidosParaLealtad={pedidosParaLealtad}
+            tocaRegalo={tocaRegalo}
+            paquetes={paquetes}
+            categorias={categorias}
+            categoria={categoria}
+            setCategoria={(c) => { setCategoria(c); setBusqueda(""); }}
+            busqueda={busqueda}
+            setBusqueda={(b) => { setBusqueda(b); if (b) setCategoria(null); }}
+            buscarRef={buscarRef}
+            lista={listaFiltrada}
+            masPedidos={masPedidos}
+            precio={precio}
+            prod={prod}
+            onAgregarPaquete={(pq) => { pq.items.forEach((i) => agregar(i.p, i.q)); }}
+            onAgregar={agregar}
+            onDetalle={setDetalle}
+            onRepetir={repetir}
+            chip={chip}
+            h2={h2}
+          />
+        )}
+
+        {/* Barra inferior */}
+        {vista !== "listo" && !loading && (
+          <div style={{ position: "fixed", left: 0, right: 0, bottom: 0, zIndex: 30 }}>
+            <div style={{ maxWidth: 560, margin: "0 auto", background: C.soft, borderTop: `1px solid ${C.line}`, padding: "10px 16px calc(10px + env(safe-area-inset-bottom))", display: "flex", flexDirection: "column", gap: 8 }}>
+              {vista === "carrito" ? (
+                cart.length > 0 && (
+                  <button onClick={confirmar} disabled={enviando} style={{ ...btnPrimario, opacity: enviando ? 0.6 : 1 }}>
+                    {enviando ? "Enviando tu pedido…" : `Confirmar pedido · ${dinero(totalCarrito)}`}
+                  </button>
+                )
+              ) : (
+                piezasCarrito > 0 && (
+                  <button onClick={() => { setVista("carrito"); window.scrollTo(0, 0); }} style={{ ...btnPrimario, display: "flex", justifyContent: "space-between", alignItems: "center", padding: "0 20px" }}>
+                    <span>Ver mi pedido · {piezasCarrito}</span>
+                    <span>aprox. {dinero(totalCarrito)}</span>
+                  </button>
+                )
+              )}
+              <nav style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", textAlign: "center" }}>
+                {([
+                  ["inicio", "Inicio"],
+                  ["buscar", "Buscar"],
+                  ["pedidos", "Mis pedidos"],
+                ] as const).map(([id, label]) => {
+                  const activo = (id === "inicio" && vista === "inicio") || (id === "pedidos" && vista === "pedidos");
+                  return (
+                    <button
+                      key={id}
+                      onClick={() => {
+                        if (id === "buscar") {
+                          setVista("inicio");
+                          setTimeout(() => buscarRef.current?.focus(), 50);
+                        } else setVista(id);
+                        window.scrollTo(0, 0);
+                      }}
+                      style={{ minHeight: 44, border: 0, background: "none", color: activo ? C.primary : C.muted, fontWeight: activo ? 800 : 500, fontSize: 13, cursor: "pointer" }}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </nav>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {detalle && (
+        <Ficha
+          p={detalle}
+          precio={precio(detalle)}
+          prod={prod}
+          precioDe={precio}
+          onCerrar={() => setDetalle(null)}
+          onAgregar={(q, prep) => { agregar(detalle.name, q, prep); setDetalle(null); }}
+          onAgregarExtra={(n) => { const p = prod(n); if (p) agregar(n, esFijo(p) ? 1 : 0.5); }}
+        />
+      )}
+
+      {showLogin && (
+        <Acceso
+          modo={showLogin}
+          logged={Boolean(userId)}
+          nombre={nombre}
+          onCerrar={() => setShowLogin(null)}
+          onSalir={async () => { await salir(); setShowLogin(null); }}
+          onListo={async (nombreCliente) => {
+            setShowLogin(null);
+            await cargarSesion();
+            if (showLogin === "checkout") {
+              const { data } = await supabase.auth.getUser();
+              if (data?.user) {
+                const { data: perfil } = await supabase.from("customer_profiles").select("customer_id").eq("id", data.user.id).maybeSingle();
+                if (perfil?.customer_id) await crearPedido(data.user.id, perfil.customer_id, nombreCliente);
+              }
+            }
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+// ───────────────────────── piezas ─────────────────────────
+
+const inputStyle: React.CSSProperties = { minHeight: 50, borderRadius: 12, border: `1px solid ${C.line}`, padding: "0 14px", fontSize: 16, background: "#fff", color: C.text, fontFamily: "inherit", width: "100%", boxSizing: "border-box" };
+const errorStyle: React.CSSProperties = { background: "#fdecea", color: "#8a1c12", borderRadius: 12, padding: "12px 14px", fontSize: 14, fontWeight: 600 };
+
+function Foto({ p, size, alto }: { p?: Product | null; size?: number; alto?: number }) {
+  const w = size || "100%";
+  const h = alto || size || 120;
+  if (p?.image_url) {
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={p.image_url} alt={p.name} loading="lazy" style={{ width: w, height: h, objectFit: "cover", borderRadius: 10, display: "block", flexShrink: 0, background: C.photo }} />;
+  }
+  return (
+    <div style={{ width: w, height: h, borderRadius: 10, background: C.photo, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", color: C.primary, fontWeight: 800, fontSize: typeof w === "number" && w < 70 ? 16 : 26 }}>
+      {(p?.name || "S").charAt(0)}
+    </div>
+  );
+}
+
+type InicioProps = {
+  nombre: string;
+  logged: boolean;
+  ultimoPedido?: OrderRow;
+  pedidosParaLealtad: number;
+  tocaRegalo: boolean;
+  paquetes: (typeof PAQUETES[number] & { total: number })[];
+  categorias: string[];
+  categoria: string | null;
+  setCategoria: (c: string | null) => void;
+  busqueda: string;
+  setBusqueda: (b: string) => void;
+  buscarRef: React.RefObject<HTMLInputElement | null>;
+  lista: Product[];
+  masPedidos: Product[];
+  precio: (p: Product) => number;
+  prod: (n: string) => Product | undefined;
+  onAgregarPaquete: (pq: typeof PAQUETES[number]) => void;
+  onAgregar: (n: string, q: number) => void;
+  onDetalle: (p: Product) => void;
+  onRepetir: (o: OrderRow) => void;
+  chip: (on: boolean) => React.CSSProperties;
+  h2: React.CSSProperties;
+};
+
+function Inicio(props: InicioProps) {
+  const { nombre, logged, ultimoPedido, pedidosParaLealtad, tocaRegalo, paquetes, categorias, categoria, setCategoria, busqueda, setBusqueda, buscarRef, lista, masPedidos, precio, prod, onAgregarPaquete, onAgregar, onDetalle, onRepetir, chip, h2 } = props;
+  const [agregado, setAgregado] = useState<string | null>(null);
+  const avisar = (k: string) => { setAgregado(k); setTimeout(() => setAgregado((a) => (a === k ? null : a)), 1200); };
+  const enLealtad = pedidosParaLealtad % PEDIDOS_PARA_REGALO;
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 20, padding: "16px 16px 0" }}>
+      {logged && nombre && <div style={{ fontSize: 26, fontWeight: 800 }}>Hola, {nombre}</div>}
+
+      {logged && ultimoPedido && (ultimoPedido.order_items || []).some((it) => Number(it.price || 0) > 0) && (
+        <div style={{ background: C.card, border: `2px solid ${C.primary}`, borderRadius: 16, padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
+          <div style={{ fontSize: 12, letterSpacing: "0.08em", textTransform: "uppercase", color: C.primary, fontWeight: 800 }}>Tu pedido de siempre</div>
+          <div style={{ fontSize: 15, lineHeight: 1.6 }}>
+            {(ultimoPedido.order_items || []).filter((it) => Number(it.price || 0) > 0).slice(0, 5).map((it, i) => (
+              <div key={i}>{it.is_fixed_price_piece ? `${it.quantity || 1} pza` : kgTexto(Number(it.kilos || 0))} {it.product}</div>
+            ))}
+          </div>
+          <button onClick={() => onRepetir(ultimoPedido)} style={{ minHeight: 52, borderRadius: 26, border: 0, background: C.primary, color: "#fff", fontWeight: 800, fontSize: 15, cursor: "pointer" }}>Pedir igual</button>
+        </div>
+      )}
+
+      {logged && pedidosParaLealtad > 0 && (
+        <div style={{ background: C.primarySoft, borderRadius: 16, padding: "14px 16px", display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ fontSize: 15, fontWeight: 800 }}>
+            {tocaRegalo ? "¡En este pedido te toca tu ½ kg de pastor gratis!" : `Te faltan ${PEDIDOS_PARA_REGALO - 1 - enLealtad} pedidos para tu ½ kg de pastor gratis`}
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: `repeat(${PEDIDOS_PARA_REGALO}, minmax(0, 1fr))`, gap: 6 }}>
+            {Array.from({ length: PEDIDOS_PARA_REGALO }).map((_, i) => (
+              <span key={i} style={{ height: 10, borderRadius: 5, background: i < enLealtad + 1 ? C.primary : "#e2c9bf" }} />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {!logged && (
+        <div style={{ background: C.primary, color: "#fbf8f3", borderRadius: 16, padding: 18, display: "flex", flexDirection: "column", gap: 6 }}>
+          <div style={{ fontSize: 12, letterSpacing: "0.08em", textTransform: "uppercase", opacity: 0.85 }}>Solo en tu primer pedido por la app</div>
+          <div style={{ fontSize: 26, fontWeight: 900, lineHeight: 1.1 }}>½ kilo de pastor de regalo</div>
+          <div style={{ fontSize: 14, opacity: 0.92 }}>Pide lo que quieras y lo agregamos gratis a tu bolsa. Envío gratis.</div>
+        </div>
+      )}
+
+      <input
+        ref={buscarRef}
+        value={busqueda}
+        onChange={(e) => setBusqueda(e.target.value)}
+        placeholder="Buscar: arrachera, bistec, chorizo…"
+        aria-label="Buscar producto"
+        style={{ ...inputStyle, borderRadius: 25 }}
+      />
+
+      <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 4, margin: "0 -16px", padding: "0 16px 4px" }}>
+        <button onClick={() => setCategoria(null)} style={chip(!categoria && !busqueda)}>Inicio</button>
+        {categorias.map((c) => (
+          <button key={c} onClick={() => setCategoria(c)} style={chip(categoria === c)}>{c}</button>
+        ))}
+      </div>
+
+      {categoria || busqueda ? (
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <h2 style={h2}>{busqueda ? `Resultados para "${busqueda}"` : categoria}</h2>
+          {lista.length === 0 && <div style={{ color: C.muted }}>No encontramos ese producto. Prueba con otra palabra.</div>}
+          {lista.map((p) => (
+            <Renglon key={p.id} p={p} precio={precio(p)} onDetalle={onDetalle} onAgregar={(q) => { onAgregar(p.name, q); avisar(p.id); }} agregado={agregado === p.id} />
+          ))}
+        </div>
+      ) : (
+        <>
+          {paquetes.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+                <h2 style={h2}>Para este fin de semana</h2>
+                <span style={{ fontSize: 13, color: C.muted }}>Paquetes listos</span>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10 }}>
+                {paquetes.map((pq) => (
+                  <div key={pq.id} style={{ background: C.card, borderRadius: 14, border: `1px solid ${C.line}`, overflow: "hidden", display: "flex", flexDirection: "column" }}>
+                    <Foto p={prod(pq.items[0].p)} alto={90} />
+                    <div style={{ padding: 10, display: "flex", flexDirection: "column", gap: 2, flex: 1 }}>
+                      <div style={{ fontWeight: 800, fontSize: 14 }}>{pq.nombre}</div>
+                      <div style={{ fontSize: 12, color: C.muted, flex: 1 }}>{pq.para}</div>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 6 }}>
+                        <span style={{ fontWeight: 800, fontSize: 15 }}>{dinero(Math.round(pq.total))}</span>
+                        <button aria-label={`Agregar ${pq.nombre}`} onClick={() => { onAgregarPaquete(pq); avisar(pq.id); }} style={{ minWidth: 44, height: 44, borderRadius: 22, border: 0, background: agregado === pq.id ? C.green : C.primary, color: "#fff", fontSize: agregado === pq.id ? 14 : 22, fontWeight: 800, cursor: "pointer", padding: "0 10px" }}>
+                          {agregado === pq.id ? "✓" : "+"}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {masPedidos.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <h2 style={h2}>Lo más pedido en Ezequiel Montes</h2>
+              {masPedidos.map((p) => (
+                <Renglon key={p.id} p={p} precio={precio(p)} onDetalle={onDetalle} onAgregar={(q) => { onAgregar(p.name, q); avisar(p.id); }} agregado={agregado === p.id} />
+              ))}
+            </div>
+          )}
+
+          <div style={{ background: C.soft, border: `1px solid ${C.line}`, borderRadius: 14, padding: 16, display: "flex", gap: 12, alignItems: "center" }}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/icon-192.png" alt="" style={{ width: 56, height: 56, borderRadius: 28, background: "#fff", flexShrink: 0 }} />
+            <div style={{ fontSize: 14, lineHeight: 1.45 }}>
+              <b>Carne fresca del día, cortada por Sergio y su equipo desde 1976.</b> Si algo no te gusta, te lo cambiamos.
+            </div>
+          </div>
+          <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.6, textAlign: "center" }}>
+            Lunes a sábado 7:30 am a 3:30 pm · Miércoles y domingo hasta 3:00 pm<br />
+            Heroico Colegio Militar 122, Ezequiel Montes · <a href={`tel:+52${TEL_CARNICERIA}`} style={{ color: C.primary }}>441 118 5767</a>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function Renglon({ p, precio, onDetalle, onAgregar, agregado }: { p: Product; precio: number; onDetalle: (p: Product) => void; onAgregar: (q: number) => void; agregado: boolean }) {
+  const fijo = esFijo(p);
+  const agotado = agotadoHoy(p);
+  const boton = (label: string, q: number) => (
+    <button key={label} disabled={agotado} onClick={() => onAgregar(q)} style={{ flex: 1, minHeight: 40, borderRadius: 20, border: `1px solid ${C.line}`, background: C.soft, fontSize: 13, fontWeight: 700, color: C.text, cursor: agotado ? "not-allowed" : "pointer" }}>{label}</button>
+  );
+  return (
+    <div style={{ background: C.card, borderRadius: 14, border: `1px solid ${agregado ? C.green : C.line}`, padding: 10, display: "flex", gap: 12, alignItems: "center", opacity: agotado ? 0.55 : 1 }}>
+      <button onClick={() => onDetalle(p)} style={{ border: 0, padding: 0, background: "none", cursor: "pointer" }} aria-label={`Ver ${p.name}`}>
+        <Foto p={p} size={76} />
+      </button>
+      <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 6 }}>
+        <button onClick={() => onDetalle(p)} style={{ border: 0, padding: 0, background: "none", textAlign: "left", cursor: "pointer", color: C.text, display: "flex", justifyContent: "space-between", gap: 8 }}>
+          <span style={{ fontWeight: 800, fontSize: 15 }}>{p.name}</span>
+          <span style={{ fontSize: 14, color: C.muted, whiteSpace: "nowrap" }}>{dinero(precio)}{fijo ? "" : "/kg"}</span>
+        </button>
+        {agotado ? (
+          <div style={{ fontSize: 13, color: "#8a1c12", fontWeight: 700 }}>Se agotó por hoy</div>
+        ) : agregado ? (
+          <div style={{ fontSize: 13, color: C.green, fontWeight: 800, minHeight: 40, display: "flex", alignItems: "center" }}>✓ Agregado a tu pedido</div>
+        ) : (
+          <div style={{ display: "flex", gap: 6 }}>{fijo ? [boton("+1 pieza", 1)] : [boton("½ kg", 0.5), boton("1 kg", 1), boton("2 kg", 2)]}</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Ficha({ p, precio, prod, precioDe, onCerrar, onAgregar, onAgregarExtra }: { p: Product; precio: number; prod: (n: string) => Product | undefined; precioDe: (p: Product) => number; onCerrar: () => void; onAgregar: (q: number, prep?: string) => void; onAgregarExtra: (n: string) => void }) {
+  const fijo = esFijo(p);
+  const [modo, setModo] = useState<"kilo" | "dinero" | "personas">("kilo");
+  const [kg, setKg] = useState(1);
+  const [monto, setMonto] = useState(150);
+  const [personas, setPersonas] = useState(4);
+  const [piezas, setPiezas] = useState(1);
+  const [prep, setPrep] = useState<string>("");
+  const conCorte = CATS_CON_CORTE.has(p.category || "");
+
+  const qty = fijo ? piezas : modo === "kilo" ? kg : modo === "dinero" ? Number((monto / precio).toFixed(3)) : Number((personas * 0.25).toFixed(2));
+  const total = precio * qty;
+  const extras = ["Tortillas", "Salsa Chapoli", "carbon"].map((n) => prod(n)).filter((x): x is Product => Boolean(x) && x!.name !== p.name);
+
+  const opt = (on: boolean): React.CSSProperties => ({ minHeight: 48, borderRadius: 12, border: on ? `2px solid ${C.primary}` : `1px solid ${C.line}`, background: on ? C.primarySoft : "#fff", color: on ? C.primary : C.text, fontWeight: on ? 800 : 500, fontSize: 15, cursor: "pointer" });
+
+  return (
+    <div role="dialog" aria-modal="true" aria-label={p.name} style={{ position: "fixed", inset: 0, zIndex: 50, background: "rgba(0,0,0,0.45)", display: "flex", alignItems: "flex-end", justifyContent: "center" }} onClick={onCerrar}>
+      <div onClick={(e) => e.stopPropagation()} style={{ width: "100%", maxWidth: 560, maxHeight: "92vh", overflowY: "auto", background: C.bg, borderRadius: "20px 20px 0 0", color: C.text }}>
+        <div style={{ position: "relative" }}>
+          <Foto p={p} alto={230} />
+          <button onClick={onCerrar} aria-label="Cerrar" style={{ position: "absolute", top: 12, right: 12, width: 44, height: 44, borderRadius: 22, border: 0, background: C.soft, fontSize: 22, cursor: "pointer" }}>×</button>
+        </div>
+        <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 14 }}>
+          <div>
+            <h2 style={{ margin: 0, fontSize: 26, fontWeight: 900 }}>{p.name}</h2>
+            <div style={{ fontSize: 22, fontWeight: 800, color: C.primary }}>{dinero(precio)} <span style={{ fontSize: 14, fontWeight: 500, color: C.muted }}>{fijo ? "por pieza" : "por kilo"}</span></div>
+            {esSobre(p) && <div style={{ fontSize: 13, color: C.amberText, marginTop: 4 }}>Sobre pedido: te confirmamos el tiempo de entrega por WhatsApp.</div>}
+          </div>
+
+          {fijo ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+              <button aria-label="Menos" onClick={() => setPiezas((n) => Math.max(1, n - 1))} style={{ width: 48, height: 48, borderRadius: 24, border: `1px solid ${C.line}`, background: "#fff", fontSize: 24, cursor: "pointer" }}>−</button>
+              <span style={{ fontSize: 22, fontWeight: 800, minWidth: 60, textAlign: "center" }}>{piezas} pza</span>
+              <button aria-label="Más" onClick={() => setPiezas((n) => n + 1)} style={{ width: 48, height: 48, borderRadius: 24, border: 0, background: C.primary, color: "#fff", fontSize: 24, cursor: "pointer" }}>+</button>
+            </div>
+          ) : (
+            <>
+              <div style={{ fontWeight: 800 }}>¿Cuánto quieres?</div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 6, background: "#efe8df", borderRadius: 12, padding: 4 }}>
+                {([["kilo", "Por kilo"], ["dinero", "Por dinero"], ["personas", "Por personas"]] as const).map(([id, label]) => (
+                  <button key={id} onClick={() => setModo(id)} style={{ minHeight: 44, borderRadius: 9, border: 0, background: modo === id ? "#fff" : "transparent", color: modo === id ? C.primary : C.muted, fontWeight: 800, fontSize: 14, cursor: "pointer" }}>{label}</button>
+                ))}
+              </div>
+              {modo === "kilo" && (
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8 }}>
+                  {[0.5, 1, 1.5, 2].map((v) => <button key={v} onClick={() => setKg(v)} style={opt(kg === v)}>{kgTexto(v)}</button>)}
+                </div>
+              )}
+              {modo === "kilo" && (
+                <div style={{ display: "flex", alignItems: "center", gap: 10, fontSize: 14, color: C.muted }}>
+                  Otra cantidad:
+                  <button aria-label="Menos ¼ kg" onClick={() => setKg((v) => Math.max(0.25, Number((v - 0.25).toFixed(2))))} style={{ width: 40, height: 40, borderRadius: 20, border: `1px solid ${C.line}`, background: "#fff", fontSize: 18, cursor: "pointer" }}>−</button>
+                  <b style={{ color: C.text }}>{kgTexto(kg)}</b>
+                  <button aria-label="Más ¼ kg" onClick={() => setKg((v) => Number((v + 0.25).toFixed(2)))} style={{ width: 40, height: 40, borderRadius: 20, border: `1px solid ${C.line}`, background: "#fff", fontSize: 18, cursor: "pointer" }}>+</button>
+                </div>
+              )}
+              {modo === "dinero" && (
+                <>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8 }}>
+                    {[100, 150, 200, 300].map((v) => <button key={v} onClick={() => setMonto(v)} style={opt(monto === v)}>${v}</button>)}
+                  </div>
+                  <div style={{ fontSize: 14, color: C.muted }}>Con ${monto} te tocan ≈ {Math.round((monto / precio) * 1000)} g</div>
+                </>
+              )}
+              {modo === "personas" && (
+                <>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8 }}>
+                    {[2, 4, 6, 8].map((v) => <button key={v} onClick={() => setPersonas(v)} style={opt(personas === v)}>{v === 8 ? "8+" : v}</button>)}
+                  </div>
+                  <div style={{ fontSize: 14, color: C.muted }}>Para {personas} personas te sugerimos {kgTexto(qty)} (≈ 250 g por persona)</div>
+                </>
+              )}
+            </>
+          )}
+
+          {conCorte && (
+            <>
+              <div style={{ fontWeight: 800 }}>¿Cómo te lo preparamos?</div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                {PREPARACIONES.map((x) => (
+                  <button key={x} onClick={() => setPrep((v) => (v === x ? "" : x))} style={{ ...opt(prep === x), minHeight: 40, borderRadius: 20, padding: "0 14px" }}>{x}</button>
+                ))}
+              </div>
+            </>
+          )}
+
+          {!fijo && (
+            <div style={{ background: C.soft, border: `1px solid ${C.line}`, borderRadius: 12, padding: 12, fontSize: 13, color: C.muted, lineHeight: 1.5 }}>
+              <b style={{ color: C.text }}>Aprox. {dinero(Math.round(total * 0.95))} – {dinero(Math.round(total * 1.05))}.</b> Lo pesamos al preparar tu pedido y te mandamos por WhatsApp el peso y el total exacto.
+            </div>
+          )}
+
+          {extras.length > 0 && (
+            <>
+              <div style={{ fontWeight: 800 }}>Va bien con</div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8 }}>
+                {extras.map((e) => (
+                  <button key={e.id} onClick={() => onAgregarExtra(e.name)} style={{ background: "#fff", borderRadius: 12, border: `1px solid ${C.line}`, padding: 8, display: "flex", flexDirection: "column", gap: 4, cursor: "pointer", textAlign: "left", color: C.text }}>
+                    <Foto p={e} alto={56} />
+                    <span style={{ fontSize: 13, fontWeight: 600 }}>{e.name.charAt(0).toUpperCase() + e.name.slice(1)}</span>
+                    <span style={{ fontSize: 13 }}>{dinero(precioDe(e))} · +</span>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+
+          <button
+            disabled={agotadoHoy(p)}
+            onClick={() => onAgregar(qty, prep || undefined)}
+            style={{ width: "100%", minHeight: 56, borderRadius: 28, border: 0, background: agotadoHoy(p) ? "#b9a79f" : C.primary, color: "#fff", fontSize: 16, fontWeight: 800, cursor: "pointer", marginBottom: 12 }}
+          >
+            {agotadoHoy(p) ? "Se agotó por hoy" : `Agregar · ${fijo ? "" : "aprox. "}${dinero(total)}`}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function esSobre(p: Product) {
+  return (p.availability || "siempre") === "sobre_pedido";
+}
+
+function MisPedidos({ logged, pedidos, onEntrar, onRepetir, totalDe }: { logged: boolean; pedidos: OrderRow[]; onEntrar: () => void; onRepetir: (o: OrderRow) => void; totalDe: (o: OrderRow) => number }) {
+  if (!logged) {
+    return (
+      <div style={{ padding: 24, display: "flex", flexDirection: "column", gap: 14, alignItems: "center", textAlign: "center" }}>
+        <div style={{ fontSize: 18, fontWeight: 800 }}>Entra para ver tus pedidos</div>
+        <div style={{ color: C.muted }}>Con tu celular y un código por WhatsApp. Sin contraseñas.</div>
+        <button onClick={onEntrar} style={{ minHeight: 52, padding: "0 28px", borderRadius: 26, border: 0, background: C.primary, color: "#fff", fontWeight: 800, cursor: "pointer" }}>Iniciar sesión</button>
+      </div>
+    );
+  }
+  const estado = (o: OrderRow) => {
+    if (o.status === "cancelado") return "Cancelado";
+    if (o.delivery_status === "entregado") return "Entregado";
+    if (o.delivery_status === "en_camino") return "En camino";
+    if (o.status === "terminado") return "Listo";
+    if (o.status === "proceso") return "Preparando";
+    return "Recibido";
+  };
+  return (
+    <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
+      <h1 style={{ margin: 0, fontSize: 24, fontWeight: 800 }}>Mis pedidos</h1>
+      {pedidos.length === 0 && <div style={{ color: C.muted }}>Todavía no tienes pedidos por la app.</div>}
+      {pedidos.map((o) => (
+        <div key={o.id} style={{ background: C.card, borderRadius: 14, border: `1px solid ${C.line}`, padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+            <div>
+              <div style={{ fontWeight: 800 }}>{new Date(o.created_at).toLocaleDateString("es-MX", { weekday: "long", day: "numeric", month: "short", timeZone: "America/Mexico_City" })}</div>
+              <div style={{ fontSize: 13, color: C.muted }}>{(o.order_items || []).map((i) => i.product).join(", ")}</div>
+            </div>
+            <span style={{ alignSelf: "flex-start", fontSize: 12, fontWeight: 800, padding: "4px 10px", borderRadius: 12, background: C.primarySoft, color: C.primary, whiteSpace: "nowrap" }}>{estado(o)}</span>
+          </div>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span style={{ fontWeight: 700 }}>aprox. {dinero(Math.round(totalDe(o)))}</span>
+            <button onClick={() => onRepetir(o)} style={{ minHeight: 44, padding: "0 16px", borderRadius: 22, border: `1px solid ${C.primary}`, background: "#fff", color: C.primary, fontWeight: 800, cursor: "pointer" }}>Repetir</button>
+          </div>
+        </div>
+      ))}
+      <a href="/cliente" style={{ textAlign: "center", color: C.primary, fontWeight: 700, padding: 12 }}>Ver mi cuenta completa (puntos, crédito y tickets) ›</a>
+    </div>
+  );
+}
+
+function Listo({ ultimo, zona, onSeguir, onPedidos }: { ultimo: { plan: Plan; regalo: boolean; nombre: string }; zona: Zona; onSeguir: () => void; onPedidos: () => void }) {
+  return (
+    <div style={{ padding: "36px 20px", display: "flex", flexDirection: "column", gap: 14, alignItems: "center", textAlign: "center" }}>
+      <div style={{ width: 84, height: 84, borderRadius: 42, background: C.greenSoft, display: "flex", alignItems: "center", justifyContent: "center" }}>
+        <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke={C.green} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12l5 5L20 7" /></svg>
+      </div>
+      <h1 style={{ margin: 0, fontSize: 28, fontWeight: 900 }}>¡Listo{ultimo.nombre ? `, ${ultimo.nombre.split(" ")[0]}` : ""}!</h1>
+      <div style={{ fontSize: 16, lineHeight: 1.5 }}>Sergio ya recibió tu pedido. Te escribimos por WhatsApp cuando lo pesemos, con el total exacto.</div>
+      <div style={{ width: "100%", boxSizing: "border-box", background: ultimo.plan.tarde ? C.amberSoft : C.greenSoft, borderRadius: 14, padding: 14, textAlign: "left" }}>
+        <div style={{ fontWeight: 800 }}>{ultimo.plan.titulo}</div>
+        <div style={{ fontSize: 14, color: C.muted }}>{zona === "recoger" ? "Heroico Colegio Militar 122, Ezequiel Montes" : ultimo.plan.detalle}</div>
+      </div>
+      {ultimo.regalo && (
+        <div style={{ width: "100%", boxSizing: "border-box", background: C.primarySoft, borderRadius: 14, padding: 14, fontSize: 15, textAlign: "left" }}>🎁 Agregamos tu ½ kg de pastor de regalo.</div>
+      )}
+      <a href={`tel:+52${TEL_CARNICERIA}`} style={{ color: C.primary, fontWeight: 700 }}>¿Dudas? Llámanos · 441 118 5767</a>
+      <div style={{ display: "flex", gap: 10, width: "100%" }}>
+        <button onClick={onPedidos} style={{ flex: 1, minHeight: 52, borderRadius: 26, border: `1px solid ${C.primary}`, background: "#fff", color: C.primary, fontWeight: 800, cursor: "pointer" }}>Mis pedidos</button>
+        <button onClick={onSeguir} style={{ flex: 1, minHeight: 52, borderRadius: 26, border: 0, background: C.primary, color: "#fff", fontWeight: 800, cursor: "pointer" }}>Seguir comprando</button>
+      </div>
+    </div>
+  );
+}
+
+function Acceso({ modo, logged, nombre, onCerrar, onSalir, onListo }: { modo: "menu" | "checkout"; logged: boolean; nombre: string; onCerrar: () => void; onSalir: () => void; onListo: (nombre: string) => void }) {
+  const supabase = getSupabaseClient();
+  const [paso, setPaso] = useState<"datos" | "codigo">("datos");
+  const [nom, setNom] = useState("");
+  const [tel, setTel] = useState("");
+  const [codigo, setCodigo] = useState("");
+  const [cargando, setCargando] = useState(false);
+  const [err, setErr] = useState("");
+  const [aviso, setAviso] = useState("");
+
+  async function mandar() {
+    setErr("");
+    setAviso("");
+    const limpio = tel.replace(/\D/g, "").slice(-10);
+    if (limpio.length !== 10) {
+      setErr("Escribe tu celular a 10 dígitos.");
+      return;
+    }
+    setCargando(true);
+    try {
+      const res = await fetch("/api/portal/enviar-codigo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: limpio, purpose: "acceso" }),
+      });
+      const r = await res.json();
+      if (!res.ok || !r.success) {
+        setErr(r.error || "No pudimos mandar el código.");
+      } else if (r.disabled) {
+        setErr("Por ahora entra con tu PIN en la carnicería en línea.");
+      } else {
+        setPaso("codigo");
+        setCodigo("");
+      }
+    } catch {
+      setErr("Error de conexión. Intenta de nuevo.");
+    }
+    setCargando(false);
+  }
+
+  async function entrar() {
+    setErr("");
+    if (codigo.length !== 6) {
+      setErr("Escribe el código de 6 dígitos.");
+      return;
+    }
+    setCargando(true);
+    try {
+      const res = await fetch("/api/portal/entrar-codigo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: tel, code: codigo, name: nom }),
+      });
+      const r = await res.json();
+      if (!res.ok || !r.success) {
+        setErr(r.error || "No pudimos entrar. Intenta de nuevo.");
+        setCargando(false);
+        return;
+      }
+      const { error } = await supabase.auth.signInWithPassword({ email: r.auth_email, password: r.auth_password });
+      if (error) {
+        setErr("No pudimos entrar. Intenta de nuevo.");
+        setCargando(false);
+        return;
+      }
+      setCargando(false);
+      onListo(r.nombre || nom);
+    } catch {
+      setErr("Error de conexión. Intenta de nuevo.");
+      setCargando(false);
+    }
+  }
+
+  return (
+    <div role="dialog" aria-modal="true" aria-label="Iniciar sesión" style={{ position: "fixed", inset: 0, zIndex: 60, background: "rgba(0,0,0,0.45)", display: "flex", alignItems: "flex-end", justifyContent: "center" }} onClick={onCerrar}>
+      <div onClick={(e) => e.stopPropagation()} style={{ width: "100%", maxWidth: 560, background: C.bg, borderRadius: "20px 20px 0 0", padding: "20px 16px calc(20px + env(safe-area-inset-bottom))", display: "flex", flexDirection: "column", gap: 12, color: C.text }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <h2 style={{ margin: 0, fontSize: 22, fontWeight: 900 }}>{logged ? `Hola, ${nombre}` : modo === "checkout" ? "Último paso" : "Iniciar sesión"}</h2>
+          <button onClick={onCerrar} aria-label="Cerrar" style={{ width: 44, height: 44, borderRadius: 22, border: 0, background: C.soft, fontSize: 22, cursor: "pointer" }}>×</button>
+        </div>
+
+        {logged ? (
+          <>
+            <a href="/cliente" style={{ minHeight: 52, borderRadius: 26, border: `1px solid ${C.primary}`, color: C.primary, fontWeight: 800, display: "flex", alignItems: "center", justifyContent: "center", textDecoration: "none" }}>Mi cuenta (puntos, crédito y tickets)</a>
+            <button onClick={onSalir} style={{ minHeight: 48, borderRadius: 24, border: 0, background: "none", color: C.muted, fontWeight: 700, cursor: "pointer" }}>Cerrar sesión</button>
+          </>
+        ) : paso === "datos" ? (
+          <>
+            <div style={{ fontSize: 15, color: C.muted, lineHeight: 1.5 }}>
+              {modo === "checkout" ? "¿A qué WhatsApp te avisamos de tu pedido? " : ""}Te mandamos un código por WhatsApp. Sin contraseñas.
+            </div>
+            <label htmlFor="acc-nom" style={{ fontSize: 14, fontWeight: 600 }}>Tu nombre {modo === "menu" ? "(si eres nuevo)" : ""}</label>
+            <input id="acc-nom" value={nom} onChange={(e) => setNom(e.target.value)} autoComplete="name" style={inputStyle} />
+            <label htmlFor="acc-tel" style={{ fontSize: 14, fontWeight: 600 }}>Tu celular (10 dígitos)</label>
+            <input id="acc-tel" value={tel} onChange={(e) => setTel(e.target.value)} type="tel" inputMode="numeric" autoComplete="tel" style={inputStyle} />
+            {err && <div style={errorStyle}>{err}</div>}
+            <button onClick={mandar} disabled={cargando} style={{ minHeight: 56, borderRadius: 28, border: 0, background: C.primary, color: "#fff", fontSize: 16, fontWeight: 800, cursor: "pointer", opacity: cargando ? 0.6 : 1 }}>
+              {cargando ? "Mandando…" : "Mandarme el código"}
+            </button>
+            <a href="/cliente" style={{ textAlign: "center", color: C.muted, fontSize: 14, padding: 6 }}>Entrar con PIN o contraseña</a>
+          </>
+        ) : (
+          <>
+            <div style={{ fontSize: 15, lineHeight: 1.5 }}>Escribe el código de 6 dígitos que te llegó por WhatsApp al <b>{tel}</b>. Lo manda &quot;Sergios carniceria&quot;.</div>
+            <input
+              value={codigo}
+              onChange={(e) => setCodigo(e.target.value.replace(/\D/g, "").slice(0, 6))}
+              onKeyDown={(e) => e.key === "Enter" && entrar()}
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              aria-label="Código"
+              autoFocus
+              style={{ ...inputStyle, minHeight: 64, textAlign: "center", letterSpacing: 10, fontSize: 28, fontWeight: 800, border: `2px solid ${C.primary}` }}
+            />
+            {err && <div style={errorStyle}>{err}</div>}
+            {aviso && <div style={{ ...errorStyle, background: C.greenSoft, color: "#1f5c3b" }}>{aviso}</div>}
+            <button onClick={entrar} disabled={cargando} style={{ minHeight: 56, borderRadius: 28, border: 0, background: C.primary, color: "#fff", fontSize: 16, fontWeight: 800, cursor: "pointer", opacity: cargando ? 0.6 : 1 }}>
+              {cargando ? "Entrando…" : modo === "checkout" ? "Confirmar pedido" : "Entrar"}
+            </button>
+            <div style={{ display: "flex", justifyContent: "space-between" }}>
+              <button onClick={() => { setPaso("datos"); setErr(""); }} style={{ minHeight: 44, border: 0, background: "none", color: C.primary, fontWeight: 700, cursor: "pointer" }}>‹ Cambiar número</button>
+              <button onClick={async () => { await mandar(); setAviso("Te mandamos un código nuevo."); }} disabled={cargando} style={{ minHeight: 44, border: 0, background: "none", color: C.primary, fontWeight: 700, textDecoration: "underline", cursor: "pointer" }}>Reenviar código</button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

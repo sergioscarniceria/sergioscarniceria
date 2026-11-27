@@ -9,7 +9,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
  * Si falta cualquiera, el portal sigue funcionando como antes (sin código).
  */
 
-export type CodigoPurpose = "registro" | "recuperar";
+export type CodigoPurpose = "registro" | "recuperar" | "acceso";
 
 const MINUTOS_VIGENCIA = 10;
 const MAX_INTENTOS = 5;
