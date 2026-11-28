@@ -681,7 +681,10 @@ export default function PedirPage() {
     const quien = nombreCliente || nombre;
     const lineasWa = cart.map((l) => `• ${l.name} · ${l.fixed ? `${l.qty} pza` : kgTexto(l.qty)}${l.prep ? ` (${l.prep})` : ""}`);
     const textoWa = [
-      "Hola Sergio's 👋 Acabo de hacer mi pedido en la tienda en línea.",
+      "✅ PEDIDO HECHO EN EL SITIO WEB",
+      "Ya está registrado en el sistema, no hay que volver a capturarlo.",
+      `Folio: TK-${String(order.id).slice(0, 6)}`,
+      "",
       quien ? `Nombre: ${quien}` : "",
       "",
       ...lineasWa,
@@ -1354,7 +1357,7 @@ function Listo({ ultimo, zona, onSeguir, onPedidos }: { ultimo: { plan: Plan; re
         <div style={{ width: "100%", boxSizing: "border-box", background: C.primarySoft, borderRadius: 14, padding: 14, fontSize: 15, textAlign: "left" }}>🎁 Agregamos tu ½ kg de pastor de regalo.</div>
       )}
       <a
-        href={`https://wa.me/52${TEL_CARNICERIA}?text=${encodeURIComponent(ultimo.whatsapp || "Hola Sergio's 👋 Acabo de hacer un pedido en la tienda en línea.")}`}
+        href={`https://wa.me/52${TEL_CARNICERIA}?text=${encodeURIComponent(ultimo.whatsapp || "✅ PEDIDO HECHO EN EL SITIO WEB (ya está registrado en el sistema, no hay que volver a capturarlo).")}`}
         target="_blank"
         rel="noreferrer"
         style={{ width: "100%", boxSizing: "border-box", minHeight: 54, borderRadius: 27, background: "#25D366", color: "#fff", fontWeight: 800, fontSize: 16, display: "flex", alignItems: "center", justifyContent: "center", gap: 8, textDecoration: "none" }}
