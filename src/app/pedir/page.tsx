@@ -303,7 +303,7 @@ export default function PedirPage() {
   const [notas, setNotas] = useState("");
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState("");
-  const [ultimo, setUltimo] = useState<{ plan: Plan; regalo: boolean; nombre: string } | null>(null);
+  const [ultimo, setUltimo] = useState<{ plan: Plan; regalo: boolean; nombre: string; whatsapp?: string } | null>(null);
   const [avisoPago, setAvisoPago] = useState("");
 
   const buscarRef = useRef<HTMLInputElement>(null);
@@ -678,7 +678,21 @@ export default function PedirPage() {
       setError("Tu pedido quedó registrado, pero no pudimos abrir el pago. Te mandamos el link por WhatsApp.");
     }
 
-    setUltimo({ plan, regalo: Boolean(regalo && regaloProd), nombre: nombreCliente || nombre });
+    const quien = nombreCliente || nombre;
+    const lineasWa = cart.map((l) => `• ${l.name} · ${l.fixed ? `${l.qty} pza` : kgTexto(l.qty)}${l.prep ? ` (${l.prep})` : ""}`);
+    const textoWa = [
+      "Hola Sergio's 👋 Acabo de hacer mi pedido en la tienda en línea.",
+      quien ? `Nombre: ${quien}` : "",
+      "",
+      ...lineasWa,
+      regalo && regaloProd ? `🎁 ½ kg de ${REGALO.producto} de regalo` : "",
+      "",
+      `Total aprox.: ${dinero(totalCarrito)}`,
+      `Entrega: ${plan.titulo}${zona !== "recoger" && direccion.trim() ? ` · ${direccion.trim()}` : ""}`,
+      `Pago: ${PAGOS.find((x) => x.id === pago)?.label || pago}`,
+      notas.trim() ? `Nota: ${notas.trim()}` : "",
+    ].filter((x, i, arr) => x !== "" || (arr[i - 1] !== "" && i > 0)).join("\n");
+    setUltimo({ plan, regalo: Boolean(regalo && regaloProd), nombre: quien, whatsapp: textoWa });
     setCart([]);
     setNotas("");
     setEnviando(false);
@@ -1324,7 +1338,7 @@ function esSobre(p: Product) {
   return (p.availability || "siempre") === "sobre_pedido";
 }
 
-function Listo({ ultimo, zona, onSeguir, onPedidos }: { ultimo: { plan: Plan; regalo: boolean; nombre: string }; zona: Zona; onSeguir: () => void; onPedidos: () => void }) {
+function Listo({ ultimo, zona, onSeguir, onPedidos }: { ultimo: { plan: Plan; regalo: boolean; nombre: string; whatsapp?: string }; zona: Zona; onSeguir: () => void; onPedidos: () => void }) {
   return (
     <div style={{ padding: "36px 20px", display: "flex", flexDirection: "column", gap: 14, alignItems: "center", textAlign: "center" }}>
       <div style={{ width: 84, height: 84, borderRadius: 42, background: C.greenSoft, display: "flex", alignItems: "center", justifyContent: "center" }}>
@@ -1339,9 +1353,18 @@ function Listo({ ultimo, zona, onSeguir, onPedidos }: { ultimo: { plan: Plan; re
       {ultimo.regalo && (
         <div style={{ width: "100%", boxSizing: "border-box", background: C.primarySoft, borderRadius: 14, padding: 14, fontSize: 15, textAlign: "left" }}>🎁 Agregamos tu ½ kg de pastor de regalo.</div>
       )}
+      <a
+        href={`https://wa.me/52${TEL_CARNICERIA}?text=${encodeURIComponent(ultimo.whatsapp || "Hola Sergio's 👋 Acabo de hacer un pedido en la tienda en línea.")}`}
+        target="_blank"
+        rel="noreferrer"
+        style={{ width: "100%", boxSizing: "border-box", minHeight: 54, borderRadius: 27, background: "#25D366", color: "#fff", fontWeight: 800, fontSize: 16, display: "flex", alignItems: "center", justifyContent: "center", gap: 8, textDecoration: "none" }}
+      >
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8s-.4-.1-.6.1-.7.8-.8 1-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.3-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6a2.7 2.7 0 0 0 1.8-1.2 2.2 2.2 0 0 0 .2-1.2c-.1-.1-.3-.2-.5-.3z" /></svg>
+        Mandar mi pedido por WhatsApp
+      </a>
       <a href={`tel:+52${TEL_CARNICERIA}`} style={{ color: C.primary, fontWeight: 700 }}>¿Dudas? Llámanos · 441 118 5767</a>
       <div style={{ display: "flex", gap: 10, width: "100%" }}>
-        <button onClick={onPedidos} style={{ flex: 1, minHeight: 52, borderRadius: 26, border: `1px solid ${C.primary}`, background: "#fff", color: C.primary, fontWeight: 800, cursor: "pointer" }}>Mis pedidos</button>
+        <button onClick={onPedidos} style={{ flex: 1, minHeight: 52, borderRadius: 26, border: `1px solid ${C.primary}`, background: "#fff", color: C.primary, fontWeight: 800, cursor: "pointer" }}>Mi cuenta</button>
         <button onClick={onSeguir} style={{ flex: 1, minHeight: 52, borderRadius: 26, border: 0, background: C.primary, color: "#fff", fontWeight: 800, cursor: "pointer" }}>Seguir comprando</button>
       </div>
     </div>
