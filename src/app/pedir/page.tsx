@@ -93,6 +93,11 @@ const MINIMO_ENVIO_GRATIS = 300;
 const ENVIO: Record<Zona, number> = { recoger: 0, ezequiel: 0, tequisquiapan: 200, sanjuan: 200, cadereyta: 200, queretaro: 400 };
 const ENVIO_PRODUCTO = "Envío a domicilio"; // existe en el catálogo (inactivo, sin descuento ni puntos)
 
+// Promoción: en compras desde $1,000 se ofrece una botella de vino a precio especial.
+// El producto no aparece en el catálogo; solo se ofrece en la bolsa.
+const PROMO_VINO_ID = "4a4d516a-fdb3-46a9-a7c5-53a042969921";
+const MINIMO_VINO = 1000;
+
 const PREPAGO = new Set<Zona>(["tequisquiapan", "sanjuan", "cadereyta", "queretaro"]);
 
 const PAGOS: { id: Pago; label: string; sub: string }[] = [
@@ -374,7 +379,7 @@ export default function PedirPage() {
         .from("products")
         .select("id, name, price, category, fixed_piece_price, image_url, is_excluded_from_discount, availability, agotado_fecha")
         .eq("is_active", true)
-        .eq("visible_online", true)
+        .or(`visible_online.eq.true,id.eq.${PROMO_VINO_ID}`)
         .order("name", { ascending: true }),
     ]);
     setProducts((prods as Product[]) || []);
@@ -463,12 +468,15 @@ export default function PedirPage() {
   }
 
   const totalCarrito = cart.reduce((a, l) => a + lineaTotal(l), 0);
+  const promoVino = products.find((p) => p.id === PROMO_VINO_ID) || null;
+  const vinoEnBolsa = Boolean(promoVino && cart.some((l) => l.name === promoVino.name));
+  const totalSinVino = cart.reduce((a, l) => (promoVino && l.name === promoVino.name ? a : a + lineaTotal(l)), 0);
   const costoEnvio = ENVIO[zona] > 0 && totalCarrito < MINIMO_ENVIO_GRATIS ? ENVIO[zona] : 0;
   const totalConEnvio = totalCarrito + costoEnvio;
   const piezasCarrito = cart.length;
 
   const categorias = useMemo(() => {
-    const set = new Set(products.map((p) => p.category || "Otros"));
+    const set = new Set(products.filter((p) => p.id !== PROMO_VINO_ID).map((p) => p.category || "Otros"));
     return Array.from(set).sort((a, b) => {
       const ia = ORDEN_CATEGORIAS.indexOf(a);
       const ib = ORDEN_CATEGORIAS.indexOf(b);
@@ -500,6 +508,7 @@ export default function PedirPage() {
   const listaFiltrada = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
     return products.filter((p) => {
+      if (p.id === PROMO_VINO_ID) return false;
       if (precio(p) <= 0) return false;
       if (q) return p.name.toLowerCase().includes(q);
       if (categoria) return (p.category || "Otros") === categoria;
@@ -527,10 +536,19 @@ export default function PedirPage() {
       return [...c, { name: p.name, qty, fixed, prep }];
     });
   }
+  // Si la compra baja de $1,000, la botella de promoción sale de la bolsa.
+  useEffect(() => {
+    if (promoVino && vinoEnBolsa && totalSinVino < MINIMO_VINO) {
+      setCart((c) => c.filter((l) => l.name !== promoVino.name));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vinoEnBolsa, totalSinVino]);
+
   function cambiar(i: number, delta: number) {
     setCart((c) => {
       const copia = [...c];
       const l = copia[i];
+      if (promoVino && l.name === promoVino.name && delta > 0) return c; // una botella por pedido
       const paso = l.fixed ? 1 : 0.25;
       const nuevo = Number((l.qty + delta * paso).toFixed(3));
       if (nuevo <= 0) copia.splice(i, 1);
@@ -542,6 +560,7 @@ export default function PedirPage() {
     for (const it of o.order_items || []) {
       if (Number(it.price || 0) === 0) continue; // regalos no se repiten
       if (it.product === ENVIO_PRODUCTO) continue; // el envío se calcula de nuevo
+      if (promoVino && it.product === promoVino.name) continue; // la promoción se ofrece de nuevo si aplica
       const p = prod(it.product);
       if (!p) continue;
       const q = it.is_fixed_price_piece || it.sale_type === "pieza" ? Number(it.quantity || it.kilos || 1) : Number(it.kilos || 0);
@@ -843,6 +862,14 @@ export default function PedirPage() {
                       </div>
                     );
                   })}
+                  {promoVino && !agotadoHoy(promoVino) && !vinoEnBolsa && totalSinVino >= MINIMO_VINO && (
+                    <div style={{ background: C.primarySoft, borderRadius: 14, padding: "12px 14px", display: "flex", gap: 10, alignItems: "center", justifyContent: "space-between" }}>
+                      <div style={{ fontSize: 14, fontWeight: 600 }}>
+                        🍷 Tu compra pasa de {dinero(MINIMO_VINO)}: llévate una botella de vino por solo <b>{dinero(precio(promoVino))}</b>.
+                      </div>
+                      <button onClick={() => agregar(promoVino.name, 1)} style={{ minHeight: 44, padding: "0 16px", borderRadius: 22, border: 0, background: C.primary, color: "#fff", fontWeight: 800, cursor: "pointer", whiteSpace: "nowrap" }}>Agregar</button>
+                    </div>
+                  )}
                   {tocaRegalo && prod(REGALO.producto) && totalCarrito < MINIMO_REGALO && (
                     <div style={{ background: C.amberSoft, border: `1px solid ${C.amberLine}`, color: C.amberText, borderRadius: 14, padding: "12px 14px", fontSize: 14, fontWeight: 600 }}>
                       🎁 Te faltan {dinero(Math.ceil(MINIMO_REGALO - totalCarrito))} para llevarte ½ kg de {REGALO.producto} gratis (en compras desde {dinero(MINIMO_REGALO)}).
