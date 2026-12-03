@@ -486,8 +486,15 @@ export default function PedirPage() {
 
   const masPedidos = useMemo(() => {
     const out: Product[] = [];
+    // Primero los cortes estrella; "Carne para barbacoa" se vende mucho pero es de mayoreo, no va en el inicio.
+    for (const n of ["Arrachera", "Rib eye"]) {
+      const p = prod(n);
+      if (p && precio(p) > 0 && !agotadoHoy(p)) out.push(p);
+    }
     for (const n of top) {
       const p = prod(n);
+      if (p && p.name.trim().toLowerCase() === "carne para barbacoa") continue;
+      if (p && p.id === PROMO_VINO_ID) continue;
       if (p && !esFijo(p) && precio(p) > 0 && !out.includes(p)) out.push(p);
       if (out.length >= 6) break;
     }
