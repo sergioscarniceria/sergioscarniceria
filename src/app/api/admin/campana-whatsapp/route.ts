@@ -1,0 +1,139 @@
+import { NextResponse } from "next/server";
+import { createClient } from "@supabase/supabase-js";
+import crypto from "crypto";
+
+/**
+ * Campaña de invitación a la tienda en línea por WhatsApp (plantilla de marketing aprobada por Meta).
+ * Candados:
+ * - Secreto propio guardado en campana_config (tabla con RLS, solo service role). No usa el secreto de admin.
+ * - La plantilla es fija: no se puede mandar otro texto.
+ * - Solo a celulares que ya existen en customers.
+ * - No repite a quien ya se le envió (salvo prueba a un solo número con repetir=true).
+ * - Máximo 60 por llamada.
+ */
+
+const CAMPANA = "invitacion_tienda_2026";
+const CONTENT_SID = "HXe1631a6ba94c736067b027ef5f7d6c7e";
+const MAX_POR_LLAMADA = 60;
+
+function tel10(raw: unknown): string | null {
+  const d = String(raw ?? "").replace(/\D/g, "");
+  const t = d.length > 10 ? d.slice(-10) : d;
+  return t.length === 10 ? t : null;
+}
+
+function primerNombre(nombre: string): string {
+  const p = (nombre || "").trim().split(/\s+/)[0] || "";
+  if (!p) return "";
+  return p.charAt(0).toUpperCase() + p.slice(1).toLowerCase();
+}
+
+function igual(a: string, b: string): boolean {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
+
+export async function POST(request: Request) {
+  try {
+    const body = await request.json().catch(() => ({}));
+    const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+
+    const { data: cfg } = await supabase.from("campana_config").select("value").eq("key", "secreto_envio").maybeSingle();
+    const secreto = String(body?.secret || "");
+    if (!cfg?.value || !secreto || !igual(secreto, cfg.value)) {
+      return NextResponse.json({ error: "No autorizado" }, { status: 401 });
+    }
+
+    const sid = process.env.TWILIO_ACCOUNT_SID;
+    const token = process.env.TWILIO_AUTH_TOKEN;
+    const from = process.env.TWILIO_WHATSAPP_FROM;
+    if (!sid || !token || !from) return NextResponse.json({ error: "Twilio no está configurado" }, { status: 500 });
+    const auth = "Basic " + Buffer.from(`${sid}:${token}`).toString("base64");
+
+    // Consultar cómo van los envíos (entregado, leído, fallido) y actualizar el registro.
+    if (body?.accion === "estado") {
+      const { data: filas } = await supabase.from("campana_whatsapp_envios").select("id, phone, nombre, twilio_sid, status, error").eq("campana", CAMPANA).order("created_at", { ascending: true });
+      const out = [];
+      for (const f of filas || []) {
+        let status = f.status;
+        let error = f.error;
+        if (f.twilio_sid) {
+          try {
+            const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages/${f.twilio_sid}.json`, { headers: { Authorization: auth } });
+            const j = await r.json();
+            if (r.ok) {
+              status = j.status;
+              error = j.error_code ? `${j.error_code}: ${j.error_message || ""}` : null;
+              await supabase.from("campana_whatsapp_envios").update({ status, error, updated_at: new Date().toISOString() }).eq("id", f.id);
+            }
+          } catch {
+            /* se queda el último estado conocido */
+          }
+        }
+        out.push({ phone: f.phone, nombre: f.nombre, status, error });
+      }
+      return NextResponse.json({ success: true, envios: out });
+    }
+
+    const lista: unknown[] = Array.isArray(body?.phones) ? body.phones : [];
+    const phones = Array.from(new Set(lista.map(tel10).filter((x): x is string => Boolean(x))));
+    if (phones.length === 0) return NextResponse.json({ error: "Faltan celulares" }, { status: 400 });
+    if (phones.length > MAX_POR_LLAMADA) return NextResponse.json({ error: `Máximo ${MAX_POR_LLAMADA} por llamada` }, { status: 400 });
+    const repetir = body?.repetir === true && phones.length === 1;
+    const nombres: Record<string, string> = body?.nombres && typeof body.nombres === "object" ? body.nombres : {};
+
+    const resultados = [];
+    for (const phone of phones) {
+      const { data: clientes } = await supabase.from("customers").select("id, name").eq("phone", phone).limit(1);
+      const cliente = clientes?.[0];
+      if (!cliente) {
+        resultados.push({ phone, ok: false, motivo: "No es cliente registrado" });
+        continue;
+      }
+      const { data: previo } = await supabase.from("campana_whatsapp_envios").select("id").eq("campana", CAMPANA).eq("phone", phone).maybeSingle();
+      if (previo && !repetir) {
+        resultados.push({ phone, ok: false, motivo: "Ya se le había enviado" });
+        continue;
+      }
+      const nombre = (nombres[phone] || primerNombre(cliente.name || "") || "vecino").slice(0, 40);
+
+      const params = new URLSearchParams();
+      params.set("From", `whatsapp:${from}`);
+      params.set("To", `whatsapp:+52${phone}`);
+      params.set("ContentSid", CONTENT_SID);
+      params.set("ContentVariables", JSON.stringify({ "1": nombre }));
+
+      let twilioSid: string | null = null;
+      let status = "error";
+      let error: string | null = null;
+      try {
+        const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
+          method: "POST",
+          headers: { Authorization: auth, "Content-Type": "application/x-www-form-urlencoded" },
+          body: params.toString(),
+        });
+        const j = await r.json();
+        if (r.ok) {
+          twilioSid = j.sid;
+          status = j.status || "queued";
+        } else {
+          error = `${j.code || r.status}: ${j.message || "Twilio rechazó el envío"}`;
+        }
+      } catch (e) {
+        error = e instanceof Error ? e.message : "Error de conexión con Twilio";
+      }
+
+      const fila = { campana: CAMPANA, phone, customer_id: cliente.id, nombre, twilio_sid: twilioSid, status, error, updated_at: new Date().toISOString() };
+      await supabase.from("campana_whatsapp_envios").upsert(fila, { onConflict: "campana,phone" });
+      resultados.push({ phone, nombre, ok: Boolean(twilioSid), status, error });
+    }
+
+    return NextResponse.json({ success: true, resultados });
+  } catch (e) {
+    console.error(e);
+    return NextResponse.json({ error: "Error interno" }, { status: 500 });
+  }
+}
