@@ -55,6 +55,9 @@ export async function POST(request: Request) {
 
     const { data: cfgSid } = await supabase.from("campana_config").select("value").eq("key", "content_sid").maybeSingle();
     const CONTENT_SID = cfgSid?.value || CONTENT_SID_INICIAL;
+    // Mayoreo recibe otro texto (sin regalo de pastor). Si aún no hay plantilla aprobada, no se les envía.
+    const { data: cfgMay } = await supabase.from("campana_config").select("value").eq("key", "content_sid_mayoreo").maybeSingle();
+    const CONTENT_SID_MAYOREO: string | null = cfgMay?.value || null;
 
     // Registrar un texto nuevo y mandarlo a revisión de Meta (no envía nada a clientes).
     if (body?.accion === "plantilla_crear") {
@@ -120,10 +123,17 @@ export async function POST(request: Request) {
 
     const resultados = [];
     for (const phone of phones) {
-      const { data: clientes } = await supabase.from("customers").select("id, name").eq("phone", phone).limit(1);
-      const cliente = clientes?.[0];
+      const { data: clientes } = await supabase.from("customers").select("id, name, customer_type").eq("phone", phone).order("customer_type", { ascending: true }).limit(5);
+      // Si el celular está en varios clientes y alguno es de mayoreo, se trata como mayoreo.
+      const cliente = (clientes || []).find((c) => c.customer_type === "mayoreo") || clientes?.[0];
       if (!cliente) {
         resultados.push({ phone, ok: false, motivo: "No es cliente registrado" });
+        continue;
+      }
+      const esMayoreo = cliente.customer_type === "mayoreo";
+      const sidPlantilla = esMayoreo ? CONTENT_SID_MAYOREO : CONTENT_SID;
+      if (!sidPlantilla) {
+        resultados.push({ phone, ok: false, motivo: "Cliente de mayoreo: su mensaje aún no está aprobado" });
         continue;
       }
       const { data: previo } = await supabase.from("campana_whatsapp_envios").select("id").eq("campana", CAMPANA).eq("phone", phone).maybeSingle();
@@ -136,7 +146,7 @@ export async function POST(request: Request) {
       const params = new URLSearchParams();
       params.set("From", `whatsapp:${from}`);
       params.set("To", `whatsapp:+52${phone}`);
-      params.set("ContentSid", CONTENT_SID);
+      params.set("ContentSid", sidPlantilla);
       params.set("ContentVariables", JSON.stringify({ "1": nombre }));
 
       let twilioSid: string | null = null;
@@ -161,7 +171,7 @@ export async function POST(request: Request) {
 
       const fila = { campana: CAMPANA, phone, customer_id: cliente.id, nombre, twilio_sid: twilioSid, status, error, updated_at: new Date().toISOString() };
       await supabase.from("campana_whatsapp_envios").upsert(fila, { onConflict: "campana,phone" });
-      resultados.push({ phone, nombre, ok: Boolean(twilioSid), status, error });
+      resultados.push({ phone, nombre, tipo: esMayoreo ? "mayoreo" : "menudeo", ok: Boolean(twilioSid), status, error });
     }
 
     return NextResponse.json({ success: true, resultados });

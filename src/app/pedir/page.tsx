@@ -88,6 +88,11 @@ const ZONAS: { id: Zona; label: string }[] = [
 ];
 
 // Rutas foráneas: solo salen con el pedido pagado antes.
+// Envío fuera de Ezequiel Montes: gratis desde $300 de compra; si no, se cobra por distancia.
+const MINIMO_ENVIO_GRATIS = 300;
+const ENVIO: Record<Zona, number> = { recoger: 0, ezequiel: 0, tequisquiapan: 200, sanjuan: 200, cadereyta: 200, queretaro: 400 };
+const ENVIO_PRODUCTO = "Envío a domicilio"; // existe en el catálogo (inactivo, sin descuento ni puntos)
+
 const PREPAGO = new Set<Zona>(["tequisquiapan", "sanjuan", "cadereyta", "queretaro"]);
 
 const PAGOS: { id: Pago; label: string; sub: string }[] = [
@@ -458,6 +463,8 @@ export default function PedirPage() {
   }
 
   const totalCarrito = cart.reduce((a, l) => a + lineaTotal(l), 0);
+  const costoEnvio = ENVIO[zona] > 0 && totalCarrito < MINIMO_ENVIO_GRATIS ? ENVIO[zona] : 0;
+  const totalConEnvio = totalCarrito + costoEnvio;
   const piezasCarrito = cart.length;
 
   const categorias = useMemo(() => {
@@ -503,7 +510,7 @@ export default function PedirPage() {
 
   const ultimoPedido = pedidosApp[0];
   const pedidosParaLealtad = pedidosApp.filter((o) => o.status !== "cancelado").length;
-  const tocaRegalo = !userId || pedidosParaLealtad === 0 || pedidosParaLealtad % PEDIDOS_PARA_REGALO === PEDIDOS_PARA_REGALO - 1;
+  const tocaRegalo = !esMayoreo && (!userId || pedidosParaLealtad === 0 || pedidosParaLealtad % PEDIDOS_PARA_REGALO === PEDIDOS_PARA_REGALO - 1);
 
   // ── carrito
   function agregar(nombreP: string, qty: number, prep?: string) {
@@ -534,6 +541,7 @@ export default function PedirPage() {
   function repetir(o: OrderRow) {
     for (const it of o.order_items || []) {
       if (Number(it.price || 0) === 0) continue; // regalos no se repiten
+      if (it.product === ENVIO_PRODUCTO) continue; // el envío se calcula de nuevo
       const p = prod(it.product);
       if (!p) continue;
       const q = it.is_fixed_price_piece || it.sale_type === "pieza" ? Number(it.quantity || it.kilos || 1) : Number(it.kilos || 0);
@@ -584,7 +592,10 @@ export default function PedirPage() {
       .eq("source", "cliente")
       .neq("status", "cancelado");
     const n = (previos || []).length;
-    const regalo = (n === 0 || n % PEDIDOS_PARA_REGALO === PEDIDOS_PARA_REGALO - 1) && totalCarrito >= MINIMO_REGALO;
+    // Mayoreo ya tiene su descuento: no lleva regalo de pastor.
+    const { data: tipoRow } = await supabase.from("customers").select("customer_type").eq("id", cid).maybeSingle();
+    const esMay = tipoRow?.customer_type === "mayoreo";
+    const regalo = !esMay && (n === 0 || n % PEDIDOS_PARA_REGALO === PEDIDOS_PARA_REGALO - 1) && totalCarrito >= MINIMO_REGALO;
     const regaloProd = prod(REGALO.producto);
 
     const pagoLabel = PAGOS.find((x) => x.id === pago)!.label;
@@ -592,6 +603,7 @@ export default function PedirPage() {
     const partesNota = [
       "🛒 Pedido de la tienda en línea",
       `Pago: ${pagoLabel}`,
+      costoEnvio > 0 ? `🚚 ENVÍO: ${dinero(costoEnvio)} (compra menor a ${dinero(MINIMO_ENVIO_GRATIS)})` : "",
       PREPAGO.has(zona) ? "⚠ PAGO ANTICIPADO OBLIGATORIO: no sale a ruta sin pago confirmado" : "",
       `Entrega: ${plan.titulo}`,
       preparaciones.length ? `Preparación: ${preparaciones.join(" · ")}` : "",
@@ -651,6 +663,18 @@ export default function PedirPage() {
       });
     }
 
+    if (costoEnvio > 0) {
+      items.push({
+        order_id: order.id,
+        product: ENVIO_PRODUCTO,
+        kilos: 0,
+        price: costoEnvio,
+        sale_type: "pieza",
+        is_fixed_price_piece: true,
+        quantity: 1,
+      });
+    }
+
     const { error: errItems } = await supabase.from("order_items").insert(items);
     if (errItems) {
       console.error(errItems);
@@ -691,7 +715,8 @@ export default function PedirPage() {
       ...lineasWa,
       regalo && regaloProd ? `🎁 ½ kg de ${REGALO.producto} de regalo` : "",
       "",
-      `Total aprox.: ${dinero(totalCarrito)}`,
+      costoEnvio > 0 ? `Envío: ${dinero(costoEnvio)}` : zona !== "recoger" ? "Envío: gratis" : "",
+      `Total aprox.: ${dinero(totalConEnvio)}`,
       `Entrega: ${plan.titulo}${zona !== "recoger" && direccion.trim() ? ` · ${direccion.trim()}` : ""}`,
       `Pago: ${PAGOS.find((x) => x.id === pago)?.label || pago}`,
       notas.trim() ? `Nota: ${notas.trim()}` : "",
@@ -873,8 +898,14 @@ export default function PedirPage() {
 
                 <div style={{ background: C.card, borderRadius: 14, border: `1px solid ${C.line}`, padding: 14, display: "flex", flexDirection: "column", gap: 6, fontSize: 15 }}>
                   <div style={{ display: "flex", justifyContent: "space-between" }}><span>Productos (aprox.)</span><span>{dinero(totalCarrito)}</span></div>
-                  <div style={{ display: "flex", justifyContent: "space-between" }}><span>Envío</span><span style={{ color: C.green, fontWeight: 700 }}>Gratis</span></div>
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 19, fontWeight: 800, borderTop: `1px solid ${C.line}`, paddingTop: 8 }}><span>Total aprox.</span><span>{dinero(totalCarrito)}</span></div>
+                  <div style={{ display: "flex", justifyContent: "space-between" }}><span>Envío</span>{costoEnvio > 0 ? <span style={{ fontWeight: 700 }}>{dinero(costoEnvio)}</span> : <span style={{ color: C.green, fontWeight: 700 }}>Gratis</span>}</div>
+                  {costoEnvio > 0 && (
+                    <div style={{ background: C.amberSoft, border: `1px solid ${C.amberLine}`, color: C.amberText, borderRadius: 10, padding: "8px 10px", fontSize: 13, fontWeight: 600 }}>
+                      🚚 Agrega {dinero(Math.ceil(MINIMO_ENVIO_GRATIS - totalCarrito))} más y tu envío sale gratis.
+                      <button onClick={() => setVista("inicio")} style={{ marginLeft: 6, border: 0, background: "none", padding: 0, color: C.primary, fontWeight: 800, fontSize: 13, cursor: "pointer", textDecoration: "underline" }}>Agregar algo más</button>
+                    </div>
+                  )}
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 19, fontWeight: 800, borderTop: `1px solid ${C.line}`, paddingTop: 8 }}><span>Total aprox.</span><span>{dinero(totalConEnvio)}</span></div>
                   <div style={{ fontSize: 12, color: C.muted }}>La carne se pesa al prepararla. Te mandamos por WhatsApp el peso y el total exacto; si cambia más de 10%, te preguntamos antes.</div>
                 </div>
 
@@ -887,7 +918,7 @@ export default function PedirPage() {
             nombre={nombre}
             logged={Boolean(userId)}
             ultimoPedido={ultimoPedido}
-            pedidosParaLealtad={pedidosParaLealtad}
+            pedidosParaLealtad={esMayoreo ? 0 : pedidosParaLealtad}
             tocaRegalo={tocaRegalo}
             paquetes={paquetes}
             categorias={categorias}
@@ -916,7 +947,7 @@ export default function PedirPage() {
               {vista === "carrito" ? (
                 cart.length > 0 && (
                   <button onClick={confirmar} disabled={enviando} style={{ ...btnPrimario, opacity: enviando ? 0.6 : 1 }}>
-                    {enviando ? "Enviando tu pedido…" : pago === "mercadopago" ? `Pagar y confirmar · ${dinero(totalCarrito)}` : `Confirmar pedido · ${dinero(totalCarrito)}`}
+                    {enviando ? "Enviando tu pedido…" : pago === "mercadopago" ? `Pagar y confirmar · ${dinero(totalConEnvio)}` : `Confirmar pedido · ${dinero(totalConEnvio)}`}
                   </button>
                 )
               ) : (
@@ -1052,7 +1083,7 @@ function Inicio(props: InicioProps) {
         <div style={{ background: C.card, border: `2px solid ${C.primary}`, borderRadius: 16, padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
           <div style={{ fontSize: 12, letterSpacing: "0.08em", textTransform: "uppercase", color: C.primary, fontWeight: 800 }}>Tu pedido de siempre</div>
           <div style={{ fontSize: 15, lineHeight: 1.6 }}>
-            {(ultimoPedido.order_items || []).filter((it) => Number(it.price || 0) > 0).slice(0, 5).map((it, i) => (
+            {(ultimoPedido.order_items || []).filter((it) => Number(it.price || 0) > 0 && it.product !== ENVIO_PRODUCTO).slice(0, 5).map((it, i) => (
               <div key={i}>{it.is_fixed_price_piece ? `${it.quantity || 1} pza` : kgTexto(Number(it.kilos || 0))} {it.product}</div>
             ))}
           </div>
@@ -1183,16 +1214,19 @@ function Renglon({ p, precio, onDetalle, onAgregar, agregado }: { p: Product; pr
   );
   return (
     <div style={{ background: C.card, borderRadius: 14, border: `1px solid ${agregado ? C.green : C.line}`, padding: 10, display: "flex", gap: 12, alignItems: "center", opacity: agotado ? 0.55 : 1 }}>
-      <button onClick={() => onDetalle(p)} style={{ border: 0, padding: 0, background: "none", cursor: "pointer" }} aria-label={`Ver ${p.name}`}>
+      <button onClick={() => { if (!agotado) onDetalle(p); }} style={{ border: 0, padding: 0, background: "none", cursor: "pointer" }} aria-label={`Ver ${p.name}`}>
         <Foto p={p} size={76} />
       </button>
       <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 6 }}>
-        <button onClick={() => onDetalle(p)} style={{ border: 0, padding: 0, background: "none", textAlign: "left", cursor: "pointer", color: C.text, display: "flex", justifyContent: "space-between", gap: 8 }}>
+        <button onClick={() => { if (!agotado) onDetalle(p); }} style={{ border: 0, padding: 0, background: "none", textAlign: "left", cursor: "pointer", color: C.text, display: "flex", justifyContent: "space-between", gap: 8 }}>
           <span style={{ fontWeight: 800, fontSize: 15 }}>{p.name}</span>
           <span style={{ fontSize: 14, color: C.muted, whiteSpace: "nowrap" }}>{dinero(precio)}{fijo ? "" : "/kg"}</span>
         </button>
         {agotado ? (
-          <div style={{ fontSize: 13, color: "#8a1c12", fontWeight: 700 }}>Se agotó por hoy</div>
+          <div style={{ fontSize: 13, color: "#8a1c12", fontWeight: 700 }}>
+            Se agotó por hoy ·{" "}
+            <a href={`https://wa.me/52${TEL_CARNICERIA}?text=${encodeURIComponent(`Hola, vi en la tienda en línea que se agotó ${p.name}. ¿Cuándo vuelven a tener?`)}`} target="_blank" rel="noreferrer" style={{ color: C.primary, textDecoration: "underline" }}>Pregunta cuándo llega</a>
+          </div>
         ) : agregado ? (
           <div style={{ fontSize: 13, color: C.green, fontWeight: 800, minHeight: 40, display: "flex", alignItems: "center" }}>✓ Agregado a tu pedido</div>
         ) : (
