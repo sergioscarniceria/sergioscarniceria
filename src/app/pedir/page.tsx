@@ -76,6 +76,7 @@ const TEL_CARNICERIA = "4411185767";
 const CARRITO_KEY = "sergios_carrito_v1";
 const REGALO = { producto: "Pastor", kilos: 0.5 };
 const PEDIDOS_PARA_REGALO = 6;
+const MINIMO_REGALO = 500; // compra mínima (aprox.) para llevarse el regalo
 
 const ZONAS: { id: Zona; label: string }[] = [
   { id: "recoger", label: "Paso por él a la carnicería" },
@@ -248,7 +249,7 @@ function estadoTienda() {
   const c = cierre(ahora);
   if (min < APERTURA) return { abierto: false, texto: "Abrimos hoy a las 7:30 am · Envío gratis" };
   if (min >= c) return { abierto: false, texto: "Ya cerramos · tu pedido sale mañana · Envío gratis" };
-  return { abierto: true, texto: `Abierto hasta las ${horaTexto(c)} · Envío gratis por apertura` };
+  return { abierto: true, texto: `Abierto hasta las ${horaTexto(c)} · Envío gratis` };
 }
 
 function dinero(n: number) {
@@ -583,7 +584,7 @@ export default function PedirPage() {
       .eq("source", "cliente")
       .neq("status", "cancelado");
     const n = (previos || []).length;
-    const regalo = n === 0 || n % PEDIDOS_PARA_REGALO === PEDIDOS_PARA_REGALO - 1;
+    const regalo = (n === 0 || n % PEDIDOS_PARA_REGALO === PEDIDOS_PARA_REGALO - 1) && totalCarrito >= MINIMO_REGALO;
     const regaloProd = prod(REGALO.producto);
 
     const pagoLabel = PAGOS.find((x) => x.id === pago)!.label;
@@ -817,7 +818,13 @@ export default function PedirPage() {
                       </div>
                     );
                   })}
-                  {tocaRegalo && prod(REGALO.producto) && (
+                  {tocaRegalo && prod(REGALO.producto) && totalCarrito < MINIMO_REGALO && (
+                    <div style={{ background: C.amberSoft, border: `1px solid ${C.amberLine}`, color: C.amberText, borderRadius: 14, padding: "12px 14px", fontSize: 14, fontWeight: 600 }}>
+                      🎁 Te faltan {dinero(Math.ceil(MINIMO_REGALO - totalCarrito))} para llevarte ½ kg de {REGALO.producto} gratis (en compras desde {dinero(MINIMO_REGALO)}).
+                      <button onClick={() => setVista("inicio")} style={{ display: "block", marginTop: 6, border: 0, background: "none", padding: 0, color: C.primary, fontWeight: 800, fontSize: 14, cursor: "pointer", textDecoration: "underline" }}>Agregar algo más</button>
+                    </div>
+                  )}
+                  {tocaRegalo && prod(REGALO.producto) && totalCarrito >= MINIMO_REGALO && (
                     <div style={{ background: C.greenSoft, color: "#1f5c3b", borderRadius: 14, padding: "12px 14px", fontSize: 14, fontWeight: 600 }}>
                       🎁 {userId && pedidosParaLealtad > 0 ? "Te toca regalo de lealtad" : "Regalo de primer pedido"}: ½ kg de {REGALO.producto} va gratis en tu bolsa.
                     </div>
@@ -1056,7 +1063,7 @@ function Inicio(props: InicioProps) {
       {logged && pedidosParaLealtad > 0 && (
         <div style={{ background: C.primarySoft, borderRadius: 16, padding: "14px 16px", display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ fontSize: 15, fontWeight: 800 }}>
-            {tocaRegalo ? "¡En este pedido te toca tu ½ kg de pastor gratis!" : `Te faltan ${PEDIDOS_PARA_REGALO - 1 - enLealtad} pedidos para tu ½ kg de pastor gratis`}
+            {tocaRegalo ? `¡En este pedido te toca tu ½ kg de pastor gratis! (en compras desde $${MINIMO_REGALO})` : `Te faltan ${PEDIDOS_PARA_REGALO - 1 - enLealtad} pedidos para tu ½ kg de pastor gratis`}
           </div>
           <div style={{ display: "grid", gridTemplateColumns: `repeat(${PEDIDOS_PARA_REGALO}, minmax(0, 1fr))`, gap: 6 }}>
             {Array.from({ length: PEDIDOS_PARA_REGALO }).map((_, i) => (
@@ -1070,7 +1077,7 @@ function Inicio(props: InicioProps) {
         <div style={{ background: C.primary, color: "#fbf8f3", borderRadius: 16, padding: 18, display: "flex", flexDirection: "column", gap: 6 }}>
           <div style={{ fontSize: 12, letterSpacing: "0.08em", textTransform: "uppercase", opacity: 0.85 }}>Solo en tu primer pedido por la app</div>
           <div style={{ fontSize: 26, fontWeight: 900, lineHeight: 1.1 }}>½ kilo de pastor de regalo</div>
-          <div style={{ fontSize: 14, opacity: 0.92 }}>Pide lo que quieras y lo agregamos gratis a tu bolsa. Envío gratis.</div>
+          <div style={{ fontSize: 14, opacity: 0.92 }}>En compras desde ${MINIMO_REGALO} lo agregamos gratis a tu bolsa. Envío gratis.</div>
         </div>
       )}
 

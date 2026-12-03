@@ -13,7 +13,7 @@ import crypto from "crypto";
  */
 
 const CAMPANA = "invitacion_tienda_2026";
-const CONTENT_SID = "HXe1631a6ba94c736067b027ef5f7d6c7e";
+const CONTENT_SID_INICIAL = "HXe1631a6ba94c736067b027ef5f7d6c7e"; // se puede cambiar en campana_config (content_sid)
 const MAX_POR_LLAMADA = 60;
 
 function tel10(raw: unknown): string | null {
@@ -52,6 +52,39 @@ export async function POST(request: Request) {
     const from = process.env.TWILIO_WHATSAPP_FROM;
     if (!sid || !token || !from) return NextResponse.json({ error: "Twilio no está configurado" }, { status: 500 });
     const auth = "Basic " + Buffer.from(`${sid}:${token}`).toString("base64");
+
+    const { data: cfgSid } = await supabase.from("campana_config").select("value").eq("key", "content_sid").maybeSingle();
+    const CONTENT_SID = cfgSid?.value || CONTENT_SID_INICIAL;
+
+    // Registrar un texto nuevo y mandarlo a revisión de Meta (no envía nada a clientes).
+    if (body?.accion === "plantilla_crear") {
+      const nombreP = String(body?.nombre || "").trim();
+      const texto = String(body?.texto || "").trim();
+      if (!/^[a-z0-9_]{3,60}$/.test(nombreP) || texto.length < 20) return NextResponse.json({ error: "Faltan nombre o texto" }, { status: 400 });
+      const r1 = await fetch("https://content.twilio.com/v1/Content", {
+        method: "POST",
+        headers: { Authorization: auth, "Content-Type": "application/json" },
+        body: JSON.stringify({ friendly_name: nombreP, language: "es_MX", variables: { "1": "Fernanda" }, types: { "twilio/text": { body: texto } } }),
+      });
+      const j1 = await r1.json();
+      if (!r1.ok || !j1.sid) return NextResponse.json({ error: "Twilio no creó la plantilla", detalle: j1 }, { status: 502 });
+      const r2 = await fetch(`https://content.twilio.com/v1/Content/${j1.sid}/ApprovalRequests/whatsapp`, {
+        method: "POST",
+        headers: { Authorization: auth, "Content-Type": "application/json" },
+        body: JSON.stringify({ name: nombreP, category: "MARKETING" }),
+      });
+      const j2 = await r2.json();
+      return NextResponse.json({ success: r2.ok, content_sid: j1.sid, revision: j2 });
+    }
+
+    // Ver si Meta ya aprobó una plantilla.
+    if (body?.accion === "plantilla_estado") {
+      const cs = String(body?.content_sid || CONTENT_SID);
+      if (!/^HX[0-9a-f]{32}$/.test(cs)) return NextResponse.json({ error: "content_sid inválido" }, { status: 400 });
+      const r = await fetch(`https://content.twilio.com/v1/Content/${cs}/ApprovalRequests`, { headers: { Authorization: auth } });
+      const j = await r.json();
+      return NextResponse.json({ success: r.ok, content_sid: cs, en_uso: CONTENT_SID, whatsapp: j?.whatsapp || j });
+    }
 
     // Consultar cómo van los envíos (entregado, leído, fallido) y actualizar el registro.
     if (body?.accion === "estado") {
