@@ -80,6 +80,22 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: r2.ok, content_sid: j1.sid, revision: j2 });
     }
 
+    // Conectar las respuestas automáticas: a dónde manda Twilio lo que escriben los clientes.
+    if (body?.accion === "webhook_ver" || body?.accion === "webhook_configurar") {
+      const r = await fetch("https://messaging.twilio.com/v2/Channels/Senders?Channel=whatsapp", { headers: { Authorization: auth } });
+      const j = await r.json();
+      const senders: { sid: string; sender_id?: string; webhook?: unknown }[] = j?.senders || [];
+      const mio = senders.find((x) => String(x.sender_id || "").replace(/\D/g, "").endsWith(String(from).replace(/\D/g, "")));
+      if (body.accion === "webhook_ver" || !mio) return NextResponse.json({ success: r.ok, encontrado: Boolean(mio), sender: mio || null, total: senders.length, detalle: mio ? undefined : j });
+      const r2 = await fetch(`https://messaging.twilio.com/v2/Channels/Senders/${mio.sid}`, {
+        method: "POST",
+        headers: { Authorization: auth, "Content-Type": "application/json" },
+        body: JSON.stringify({ webhook: { callback_url: "https://sergioscarniceria.com/api/twilio/whatsapp-entrante", callback_method: "POST" } }),
+      });
+      const j2 = await r2.json();
+      return NextResponse.json({ success: r2.ok, antes: mio.webhook ?? null, despues: j2?.webhook ?? j2 });
+    }
+
     // Ver si Meta ya aprobó una plantilla.
     if (body?.accion === "plantilla_estado") {
       const cs = String(body?.content_sid || CONTENT_SID);
@@ -139,6 +155,11 @@ export async function POST(request: Request) {
       const { data: previo } = await supabase.from("campana_whatsapp_envios").select("id").eq("campana", CAMPANA).eq("phone", phone).maybeSingle();
       if (previo && !repetir) {
         resultados.push({ phone, ok: false, motivo: "Ya se le había enviado" });
+        continue;
+      }
+      const { data: baja } = await supabase.from("campana_bajas").select("phone").eq("phone", phone).maybeSingle();
+      if (baja) {
+        resultados.push({ phone, ok: false, motivo: "Pidió no recibir avisos (BAJA)" });
         continue;
       }
       const nombre = (nombres[phone] || primerNombre(cliente.name || "") || "vecino").slice(0, 40);
