@@ -1239,6 +1239,7 @@ function Inicio(props: InicioProps) {
                     <Foto p={prod(pq.items[0].p)} alto={90} />
                     <div style={{ padding: 10, display: "flex", flexDirection: "column", gap: 2, flex: 1 }}>
                       <div style={{ fontWeight: 800, fontSize: 14 }}>{pq.nombre}</div>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: C.amberText }}>Carne cruda, lista para tu asador u olla</div>
                       <div style={{ fontSize: 12, color: C.muted, flex: 1, lineHeight: 1.45 }}>
                         {pq.items.map((i) => {
                           const pr = prod(i.p);
@@ -1775,6 +1776,7 @@ function Acceso({ modo, logged, nombre, onCerrar, onSalir, onListo, onCuenta }: 
 // Solo lee: no modifica notas, pagos ni pedidos.
 
 type HistRow = OrderRow & {
+  butcher_name?: string | null;
   source: string | null;
   payment_status: string | null;
   discount_amount: number | null;
@@ -1813,13 +1815,24 @@ function totalPedido(o: HistRow) {
 }
 
 function etiquetaPedido(o: HistRow): { texto: string; fondo: string; color: string } {
+  const azul = { fondo: C.primarySoft, color: C.primary };
   if (o.status === "cancelado" || o.payment_status === "cancelado") return { texto: "Cancelado", fondo: "#eee", color: "#666" };
+  if (o.delivery_status === "en_camino") return { texto: "En camino", ...azul };
+  if (o.status === "nuevo" || o.status === "pendiente") return { texto: "Pendiente de preparación", fondo: C.amberSoft, color: C.amberText };
+  if (o.status === "proceso") return { texto: "En preparación", ...azul };
+  if (o.delivery_status === "entregado" || o.status === "entregado") {
+    if (o.payment_status === "credito_autorizado") return { texto: "A crédito", fondo: C.amberSoft, color: C.amberText };
+    return { texto: o.payment_status === "pagado" ? "Pagado" : "Entregado", fondo: C.greenSoft, color: "#1f5c3b" };
+  }
+  if (o.source === "cliente" || o.source === "app_cliente") return { texto: "Listo", fondo: C.greenSoft, color: "#1f5c3b" };
   if (o.payment_status === "credito_autorizado") return { texto: "A crédito", fondo: C.amberSoft, color: C.amberText };
   if (o.payment_status === "pagado") return { texto: "Pagado", fondo: C.greenSoft, color: "#1f5c3b" };
-  if (o.delivery_status === "en_camino") return { texto: "En camino", fondo: C.primarySoft, color: C.primary };
-  if (o.status === "terminado") return { texto: "Listo", fondo: C.primarySoft, color: C.primary };
-  if (o.status === "proceso") return { texto: "Preparando", fondo: C.primarySoft, color: C.primary };
-  return { texto: "Recibido", fondo: C.primarySoft, color: C.primary };
+  return { texto: "Listo", ...azul };
+}
+
+// El cliente puede cancelar solo si nadie ha empezado a prepararlo y no está pagado.
+function sePuedeCancelar(o: HistRow) {
+  return (o.source === "cliente" || o.source === "app_cliente") && (o.status === "nuevo" || o.status === "pendiente") && !o.butcher_name && !o.payment_status;
 }
 
 function origenPedido(s: string | null) {
@@ -1839,6 +1852,47 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
   const [cargandoMas, setCargandoMas] = useState(false);
   const [verPagadas, setVerPagadas] = useState(false);
   const [abierto, setAbierto] = useState<string | null>(null);
+  const [porCancelar, setPorCancelar] = useState<string | null>(null);
+  const [cancelando, setCancelando] = useState(false);
+  const [avisoCancel, setAvisoCancel] = useState<{ ok: boolean; t: string } | null>(null);
+
+  async function cancelarPedido(o: HistRow) {
+    if (!customerId) return;
+    setCancelando(true);
+    setAvisoCancel(null);
+    // Solo se cancela si sigue sin tomarse y sin pagar en este momento (por si el carnicero lo tomó hace un segundo).
+    const { data, error } = await supabase
+      .from("orders")
+      .update({ status: "cancelado", payment_status: "cancelado", canceled_at: new Date().toISOString(), cancel_reason: "Cancelado por el cliente desde la tienda en línea", cancelled_by: "Cliente (tienda en línea)" })
+      .eq("id", o.id)
+      .eq("customer_id", customerId)
+      .in("status", ["nuevo", "pendiente"])
+      .is("butcher_name", null)
+      .is("payment_status", null)
+      .select("id");
+    if (error || !data || data.length === 0) {
+      setAvisoCancel({ ok: false, t: "Ya no se pudo cancelar: tu pedido ya está en preparación. Llámanos al 441 118 5767." });
+    } else {
+      setAvisoCancel({ ok: true, t: "Tu pedido quedó cancelado." });
+    }
+    setPorCancelar(null);
+    setCancelando(false);
+    await cargar(customerId);
+  }
+
+  // Mientras haya un pedido en curso, el estado se actualiza solo cada 45 segundos.
+  useEffect(() => {
+    if (!customerId) return;
+    const enCurso = hist.some((o) => o.status === "nuevo" || o.status === "pendiente" || o.status === "proceso" || o.delivery_status === "en_camino");
+    if (!enCurso) return;
+    const t = setInterval(async () => {
+      const { data } = await supabase.from("orders").select(SEL_PEDIDO).eq("customer_id", customerId).order("created_at", { ascending: false }).range(0, POR_PAGINA - 1);
+      const frescos = (data as unknown as HistRow[]) || [];
+      if (frescos.length > 0) setHist((h) => [...frescos, ...h.slice(frescos.length)]);
+    }, 45000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customerId, hist]);
   const [notaAbierta, setNotaAbierta] = useState<string | null>(null);
   const [cobros, setCobros] = useState<Record<string, { amount: number; payment_method: string | null; created_at: string }[]>>({});
   const [verClave, setVerClave] = useState(false);
@@ -1891,7 +1945,7 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
     setGuardandoClave(false);
   }
 
-  const SEL_PEDIDO = "id, created_at, status, delivery_status, delivery_date, source, payment_status, discount_amount, order_items(product, kilos, quantity, price, sale_type, is_fixed_price_piece)";
+  const SEL_PEDIDO = "id, created_at, status, delivery_status, delivery_date, source, payment_status, discount_amount, butcher_name, order_items(product, kilos, quantity, price, sale_type, is_fixed_price_piece)";
 
   useEffect(() => {
     if (customerId) cargar(customerId);
@@ -2064,6 +2118,7 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
       {/* Historial */}
       <div style={tarjeta}>
         <div style={titulo}>Todos mis pedidos</div>
+        {avisoCancel && <div style={{ ...errorStyle, ...(avisoCancel.ok ? { background: C.greenSoft, color: "#1f5c3b" } : {}) }}>{avisoCancel.t}</div>}
         {hist.length === 0 && <div style={{ color: C.muted, fontSize: 14 }}>Todavía no tienes pedidos.</div>}
         {hist.map((o) => {
           const et = etiquetaPedido(o);
@@ -2102,6 +2157,22 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
                       <span>{dinero(Math.round(Number(m.amount || 0) * 100) / 100)}</span>
                     </div>
                   ))}
+                  {sePuedeCancelar(o) && (
+                    porCancelar === o.id ? (
+                      <div style={{ marginTop: 6, background: "#fdecea", borderRadius: 12, padding: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+                        <div style={{ fontWeight: 700, color: "#8a1c12" }}>¿Seguro que quieres cancelar este pedido?</div>
+                        <div style={{ display: "flex", gap: 8 }}>
+                          <button onClick={() => cancelarPedido(o)} disabled={cancelando} style={{ flex: 1, minHeight: 44, borderRadius: 22, border: 0, background: "#b3261e", color: "#fff", fontWeight: 800, cursor: "pointer", opacity: cancelando ? 0.6 : 1 }}>{cancelando ? "Cancelando…" : "Sí, cancelar"}</button>
+                          <button onClick={() => setPorCancelar(null)} disabled={cancelando} style={{ flex: 1, minHeight: 44, borderRadius: 22, border: `1px solid ${C.line}`, background: "#fff", color: C.text, fontWeight: 700, cursor: "pointer" }}>No, conservarlo</button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button onClick={() => setPorCancelar(o.id)} style={{ marginTop: 6, minHeight: 44, borderRadius: 22, border: "1px solid #b3261e", background: "#fff", color: "#b3261e", fontWeight: 800, cursor: "pointer" }}>Cancelar pedido</button>
+                    )
+                  )}
+                  {!sePuedeCancelar(o) && (o.source === "cliente" || o.source === "app_cliente") && (o.status === "proceso" || ((o.status === "nuevo" || o.status === "pendiente") && (o.butcher_name || o.payment_status))) && (
+                    <div style={{ marginTop: 6, fontSize: 13, color: C.muted }}>{o.status === "proceso" || o.butcher_name ? "Tu pedido ya está en preparación y no se puede cancelar desde aquí." : "Tu pedido ya está pagado; para cancelarlo llámanos al 441 118 5767."}</div>
+                  )}
                   {o.status !== "cancelado" && (
                     <button onClick={() => onRepetir(o)} style={{ marginTop: 6, minHeight: 44, borderRadius: 22, border: `1px solid ${C.primary}`, background: "#fff", color: C.primary, fontWeight: 800, cursor: "pointer" }}>Volver a pedir esto</button>
                   )}
