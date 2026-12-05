@@ -389,6 +389,22 @@ export default function PedirPage() {
       /* si falla, la tienda abre normal */
     }
     await cargarTodo();
+    contarVisita();
+  }
+
+  // Contador de visitas: un identificador al azar por navegador, sin datos personales.
+  async function contarVisita() {
+    try {
+      let v = localStorage.getItem("sergios_visitante");
+      if (!v) {
+        v = (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`);
+        localStorage.setItem("sergios_visitante", v);
+      }
+      const { data } = await supabase.auth.getUser();
+      fetch("/api/tienda/visita", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ v, s: Boolean(data?.user) }), keepalive: true }).catch(() => {});
+    } catch {
+      /* si el navegador bloquea el almacenamiento, no se cuenta */
+    }
   }
 
   async function cargarTodo() {
