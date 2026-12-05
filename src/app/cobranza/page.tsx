@@ -134,6 +134,12 @@ const COLORS = {
 function money(value?: number | null) {
   return String(Math.ceil(Number(value || 0)));
 }
+// Regalo de la tienda en línea (½ kg de pastor): renglón en $0 de un pedido cuya nota dice "🎁 REGALO".
+// No es un producto nuevo: nadie puede elegirlo desde mostrador.
+function esRegalo(item: { price?: number | null }, notes?: string | null): boolean {
+  return Number(item.price || 0) === 0 && String(notes || "").includes("🎁 REGALO");
+}
+
 function shortId(id: string) {
   return id.slice(0, 6);
 }
@@ -2034,7 +2040,7 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
     const fraccionDesc = descTotalNota > 0 && baseDescontable > 0 ? Math.min(1, descTotalNota / baseDescontable) : 0;
     const allPrintItems = allTickets.flatMap((t) =>
       (t.order_items || []).map((item) => ({
-        product: item.product,
+        product: esRegalo(item, t.notes) ? `${item.product} (REGALO)` : item.product,
         kilos: item.kilos,
         price: item.price,
         quantity: item.quantity,
@@ -3180,7 +3186,12 @@ if (cashError) {
                           (selectedTicket.order_items || []).map((item, index) => (
                             <div key={index} style={itemRowStyle}>
                               <div>
-                                <div style={itemNameStyle}>{item.product}</div>
+                                <div style={itemNameStyle}>
+                                  {item.product}
+                                  {esRegalo(item, selectedTicket.notes) && (
+                                    <span style={{ marginLeft: 8, padding: "2px 8px", borderRadius: 10, background: "#e8f3ec", color: "#1f5c3b", fontSize: 12, fontWeight: 800 }}>🎁 REGALO · no se cobra</span>
+                                  )}
+                                </div>
                                 <div style={itemMetaStyle}>
                                   {itemQtyLabel(item)} · ${money(item.price)}
                                 </div>
@@ -3452,7 +3463,7 @@ if (cashError) {
                             </div>
                             {(t.order_items || []).map((item, idx) => (
                               <div key={idx} style={{ display: "flex", justifyContent: "space-between", padding: "3px 0", fontSize: 13, color: COLORS.text }}>
-                                <span>{item.product} — {itemQtyLabel(item)} · ${money(item.price)}</span>
+                                <span>{item.product}{esRegalo(item, t.notes) ? " 🎁 REGALO" : ""} — {itemQtyLabel(item)} · ${money(item.price)}</span>
                                 <span style={{ fontWeight: 600 }}>${money(itemLineTotal(item))}</span>
                               </div>
                             ))}
@@ -4115,7 +4126,7 @@ if (cashError) {
                               const lineTotal = qty * Number(item.price || 0);
                               return (
                                 <div key={`${t.id}-${i}`} style={{ marginBottom: 6 }}>
-                                  <div style={{ fontWeight: 700 }}>{item.product}</div>
+                                  <div style={{ fontWeight: 700 }}>{item.product}{esRegalo(item, t.notes) ? " (REGALO)" : ""}</div>
                                   <div style={{ display: "flex", justifyContent: "space-between" }}>
                                     <span>
                                       {isPieza ? `${qty} pza` : `${qty} kg`} x ${money(item.price)}
@@ -4757,7 +4768,7 @@ if (cashError) {
                       {(historialTicket.order_items || []).map((item, index) => (
                         <div key={index} style={itemRowStyle}>
                           <div>
-                            <div style={itemNameStyle}>{item.product}</div>
+                            <div style={itemNameStyle}>{item.product}{esRegalo(item, historialTicket.notes) ? " 🎁 REGALO" : ""}</div>
                             <div style={itemMetaStyle}>
                               {itemQtyLabel(item)} · ${money(item.price)}
                             </div>

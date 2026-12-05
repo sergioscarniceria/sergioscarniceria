@@ -646,6 +646,9 @@ function Section({
                         <div style={{ minWidth: 0 }}>
                           <div style={{ color: COLORS.text, fontWeight: 800 }}>
                             {item.product}
+                            {Number(item.price || 0) === 0 && String(o.notes || "").includes("🎁 REGALO") && (
+                              <span style={{ marginLeft: 8, padding: "2px 8px", borderRadius: 10, background: "#e8f3ec", color: "#1f5c3b", fontSize: 12, fontWeight: 800 }}>🎁 REGALO</span>
+                            )}
                           </div>
 
                           <div style={{ color: COLORS.muted, fontSize: 14, marginTop: 4 }}>
