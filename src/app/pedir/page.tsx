@@ -631,6 +631,7 @@ export default function PedirPage() {
       `Pago: ${pagoLabel}`,
       costoEnvio > 0 ? `🚚 ENVÍO: ${dinero(costoEnvio)} (compra menor a ${dinero(MINIMO_ENVIO_GRATIS)})` : "",
       PREPAGO.has(zona) ? "⚠ PAGO ANTICIPADO OBLIGATORIO: no sale a ruta sin pago confirmado" : "",
+      haySobrePedido ? `⏳ SOBRE PEDIDO (1 a 2 días, PAGO ANTICIPADO): ${sobrePedidoEnBolsa.map((x) => x.name).join(", ")}` : "",
       `Entrega: ${plan.titulo}`,
       preparaciones.length ? `Preparación: ${preparaciones.join(" · ")}` : "",
       regalo && regaloProd ? `🎁 REGALO ${n === 0 ? "PRIMER PEDIDO" : "LEALTAD"}: ½ kg de ${REGALO.producto} SIN COSTO` : "",
@@ -767,12 +768,15 @@ export default function PedirPage() {
 
   const tienda = estadoTienda();
   const planActual = planEntrega(zona);
-  const prepago = PREPAGO.has(zona);
+  // Productos sobre pedido: tardan 1 a 2 días y se pagan por adelantado.
+  const sobrePedidoEnBolsa = cart.map((l) => prod(l.name)).filter((x): x is Product => Boolean(x) && esSobre(x as Product));
+  const haySobrePedido = sobrePedidoEnBolsa.length > 0;
+  const prepago = PREPAGO.has(zona) || haySobrePedido;
   const pagosZona = prepago ? PAGOS.filter((x) => x.id !== "tienda") : PAGOS;
 
   useEffect(() => {
-    if (PREPAGO.has(zona) && pago === "tienda") setPago("mercadopago");
-  }, [zona, pago]);
+    if (prepago && pago === "tienda") setPago("mercadopago");
+  }, [prepago, pago]);
 
   // ───────────────────────── UI ─────────────────────────
 
@@ -912,7 +916,12 @@ export default function PedirPage() {
 
                 <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   <div style={{ fontWeight: 800, fontSize: 17 }}>¿Cómo pagas?</div>
-                  {prepago && (
+                  {haySobrePedido && (
+                    <div style={{ background: C.amberSoft, border: `1px solid ${C.amberLine}`, borderRadius: 14, padding: "10px 14px", fontSize: 13, color: C.amberText, fontWeight: 600 }}>
+                      Tu pedido lleva productos sobre pedido ({sobrePedidoEnBolsa.map((x) => x.name).join(", ")}): puede tardar de 1 a 2 días y se paga por adelantado. Te confirmamos la entrega por WhatsApp.
+                    </div>
+                  )}
+                  {PREPAGO.has(zona) && (
                     <div style={{ background: C.amberSoft, border: `1px solid ${C.amberLine}`, borderRadius: 14, padding: "10px 14px", fontSize: 13, color: C.amberText, fontWeight: 600 }}>
                       Los envíos fuera de Ezequiel Montes salen solo con el pedido pagado antes.
                     </div>
@@ -1256,6 +1265,11 @@ function Renglon({ p, precio, onDetalle, onAgregar, agregado }: { p: Product; pr
           <span style={{ fontWeight: 800, fontSize: 15 }}>{p.name}</span>
           <span style={{ fontSize: 14, color: C.muted, whiteSpace: "nowrap" }}>{dinero(precio)}{fijo ? "" : "/kg"}</span>
         </button>
+        {!agotado && esSobre(p) && (
+          <div style={{ alignSelf: "flex-start", fontSize: 12, fontWeight: 800, color: C.amberText, background: C.amberSoft, border: `1px solid ${C.amberLine}`, borderRadius: 10, padding: "2px 8px" }}>
+            Sobre pedido · tarda de 1 a 2 días · se paga por adelantado
+          </div>
+        )}
         {agotado ? (
           <div style={{ fontSize: 13, color: "#8a1c12", fontWeight: 700 }}>
             Se agotó por hoy ·{" "}
@@ -1318,7 +1332,7 @@ function Ficha({ p, precio, prod, precioDe, onCerrar, onAgregar, onAgregarExtra 
           <div>
             <h2 style={{ margin: 0, fontSize: 26, fontWeight: 900 }}>{p.name}</h2>
             <div style={{ fontSize: 22, fontWeight: 800, color: C.primary }}>{dinero(precio)} <span style={{ fontSize: 14, fontWeight: 500, color: C.muted }}>{fijo ? "por pieza" : "por kilo"}</span></div>
-            {esSobre(p) && <div style={{ fontSize: 13, color: C.amberText, marginTop: 4 }}>Sobre pedido: te confirmamos el tiempo de entrega por WhatsApp.</div>}
+            {esSobre(p) && <div style={{ fontSize: 13, color: C.amberText, marginTop: 4 }}>Sobre pedido: tu pedido puede tardar de 1 a 2 días y se paga por adelantado (tarjeta o transferencia). Te confirmamos la entrega por WhatsApp.</div>}
           </div>
 
           {fijo ? (
