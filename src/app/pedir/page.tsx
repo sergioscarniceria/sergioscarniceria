@@ -1239,7 +1239,7 @@ function Inicio(props: InicioProps) {
                     <Foto p={prod(pq.items[0].p)} alto={90} />
                     <div style={{ padding: 10, display: "flex", flexDirection: "column", gap: 2, flex: 1 }}>
                       <div style={{ fontWeight: 800, fontSize: 14 }}>{pq.nombre}</div>
-                      <div style={{ fontSize: 11, fontWeight: 700, color: C.amberText }}>Carne cruda, lista para tu asador u olla</div>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: C.amberText }}>Sin cocinar · listo para tu asador u olla</div>
                       <div style={{ fontSize: 12, color: C.muted, flex: 1, lineHeight: 1.45 }}>
                         {pq.items.map((i) => {
                           const pr = prod(i.p);
