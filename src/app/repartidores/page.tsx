@@ -173,12 +173,38 @@ export default function RepartidoresPage() {
         .not("source", "in", "(mostrador,caja_manual)")
         .gte("created_at", new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString())
         .order("created_at", { ascending: false })
-        .limit(100);
+        .limit(400);
+
+      // Pedidos encargados con más de 7 días de anticipación: se cargan aparte
+      // para que no desaparezcan antes de su fecha de entrega.
+      let pedidosFuturos: Order[] = [];
+      try {
+        const hoy = new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
+        const { data: futurosData, error: futurosError } = await supabase
+          .from("orders")
+          .select(`
+          id, customer_name, status, delivery_status, delivery_started_at,
+          delivered_at, delivery_address, delivery_driver, delivery_date,
+          delivery_notes, driver_notes, notes, created_at, payment_status, payment_method,
+          customers ( phone, address )
+        `)
+          .not("source", "in", "(mostrador,caja_manual)")
+          .lt("created_at", new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString())
+          .gte("delivery_date", hoy)
+          .neq("status", "cancelado")
+          .order("created_at", { ascending: false })
+          .limit(200);
+        if (!futurosError) pedidosFuturos = (futurosData as unknown as Order[]) || [];
+      } catch {
+        // Si falla, se sigue con la lista normal
+      }
 
       if (error) {
         console.log(error);
       } else {
-        setOrders((data as Order[]) || []);
+        const lista = (data as Order[]) || [];
+        const vistos = new Set(lista.map((o) => o.id));
+        setOrders([...lista, ...pedidosFuturos.filter((o) => !vistos.has(o.id))]);
       }
       setLastUpdated(new Date());
     } catch {

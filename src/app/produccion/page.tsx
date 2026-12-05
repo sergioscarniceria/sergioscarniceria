@@ -94,7 +94,28 @@ export default function ProduccionPage() {
         .gte("created_at", since)
         .order("delivery_date", { ascending: true })
         .order("created_at", { ascending: true })
-        .limit(100);
+        .limit(300);
+
+      // Pedidos programados con más de 7 días de anticipación: se cargan aparte
+      // para que no desaparezcan de Producción antes de su fecha de entrega.
+      let pedidosFuturos: Order[] = [];
+      try {
+        const hoy = new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
+        const { data: futurosData, error: futurosError } = await supabase
+          .from("orders")
+          .select(`
+          *,
+          order_items (*)
+        `)
+          .in("status", ["nuevo", "proceso"])
+          .lt("created_at", since)
+          .gte("delivery_date", hoy)
+          .order("delivery_date", { ascending: true })
+          .limit(200);
+        if (!futurosError) pedidosFuturos = (futurosData as Order[]) || [];
+      } catch {
+        // Si falla, se sigue con la lista normal
+      }
 
       const { data: butchersData } = await supabase
         .from("butchers")
@@ -103,7 +124,17 @@ export default function ProduccionPage() {
         .order("name", { ascending: true });
 
       if (!ordersError) {
-        const activeOrders = ((ordersData as Order[]) || []).filter((o) => {
+        let todos = (ordersData as Order[]) || [];
+        if (pedidosFuturos.length > 0) {
+          const vistos = new Set(todos.map((o) => o.id));
+          todos = [...todos, ...pedidosFuturos.filter((o) => !vistos.has(o.id))];
+          const clave = (o: Order) => {
+            const x = o as unknown as { delivery_date?: string | null; created_at?: string | null };
+            return `${x.delivery_date || "9999-12-31"}|${x.created_at || ""}`;
+          };
+          todos.sort((x, y) => clave(x).localeCompare(clave(y)));
+        }
+        const activeOrders = todos.filter((o) => {
           const hasItems = (o.order_items || []).length > 0;
           return hasItems;
         });
