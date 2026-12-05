@@ -87,6 +87,24 @@ const ZONAS: { id: Zona; label: string }[] = [
   { id: "queretaro", label: "A domicilio · Querétaro (martes y jueves)" },
 ];
 
+// La ciudad se saca de la dirección que escribe el cliente; solo se pregunta si no viene.
+const CIUDADES: { id: Zona; label: string }[] = [
+  { id: "ezequiel", label: "Ezequiel Montes" },
+  { id: "tequisquiapan", label: "Tequisquiapan" },
+  { id: "sanjuan", label: "San Juan del Río" },
+  { id: "cadereyta", label: "Cadereyta" },
+  { id: "queretaro", label: "Querétaro" },
+];
+function detectarZona(texto: string): Zona | null {
+  const t = (texto || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if (/tequis/.test(t)) return "tequisquiapan";
+  if (/san juan del rio|\bsjr\b/.test(t)) return "sanjuan";
+  if (/cadereyta/.test(t)) return "cadereyta";
+  if (/ezequiel/.test(t)) return "ezequiel";
+  if (/\bqueretaro\b/.test(t)) return "queretaro";
+  return null;
+}
+
 // Rutas foráneas: solo salen con el pedido pagado antes.
 // Envío fuera de Ezequiel Montes: gratis desde $300 de compra; si no, se cobra por distancia.
 const MINIMO_ENVIO_GRATIS = 300;
@@ -309,6 +327,7 @@ export default function PedirPage() {
   const [showLogin, setShowLogin] = useState<null | "menu" | "checkout">(null);
 
   const [zona, setZona] = useState<Zona>("recoger");
+  const [ciudadManual, setCiudadManual] = useState<Zona | null>(null);
   const [direccion, setDireccion] = useState("");
   const [pago, setPago] = useState<Pago>("tienda");
   const [notas, setNotas] = useState("");
@@ -592,6 +611,10 @@ export default function PedirPage() {
       setError("Escribe la dirección de entrega.");
       return;
     }
+    if (zonaPendiente) {
+      setError("Dinos en qué ciudad te lo entregamos.");
+      return;
+    }
     if (!userId || !customerId) {
       setShowLogin("checkout");
       return;
@@ -604,10 +627,13 @@ export default function PedirPage() {
     setError("");
     const plan = planEntrega(zona);
     const zonaLabel = ZONAS.find((z) => z.id === zona)!.label;
-    const direccionFinal = zona === "recoger" ? "recoge su pedido en carniceria" : `${direccion.trim()} · ${zonaLabel.replace("A domicilio · ", "")}`;
+    const ciudadLabel = CIUDADES.find((c) => c.id === zona)?.label || zonaLabel.replace("A domicilio · ", "");
+    // Si la dirección no traía la ciudad, se le agrega para que la próxima vez ya no se pregunte.
+    const direccionCompleta = detectarZona(direccion) ? direccion.trim() : `${direccion.trim()}, ${ciudadLabel}`;
+    const direccionFinal = zona === "recoger" ? "recoge su pedido en carniceria" : `${direccion.trim()} · ${ciudadLabel}`;
 
-    if (zona !== "recoger" && direccion.trim() !== direccionGuardada) {
-      await supabase.from("customers").update({ address: direccion.trim() }).eq("id", cid);
+    if (zona !== "recoger" && direccionCompleta !== direccionGuardada) {
+      await supabase.from("customers").update({ address: direccionCompleta }).eq("id", cid);
     }
 
     // ¿Le toca el regalo? (primer pedido por la app, o cada 6 pedidos)
@@ -768,6 +794,15 @@ export default function PedirPage() {
 
   const tienda = estadoTienda();
   const planActual = planEntrega(zona);
+  // Entrega a domicilio: la ciudad sale de la dirección; si no viene, se pregunta una vez.
+  const zonaDetectada = detectarZona(direccion);
+  const zonaPendiente = zona !== "recoger" && !zonaDetectada && !ciudadManual;
+  useEffect(() => {
+    if (zona === "recoger") return;
+    const destino = zonaDetectada || ciudadManual;
+    if (destino && destino !== zona) setZona(destino);
+  }, [zona, zonaDetectada, ciudadManual]);
+
   // Productos sobre pedido: tardan 1 a 2 días y se pagan por adelantado.
   const sobrePedidoEnBolsa = cart.map((l) => prod(l.name)).filter((x): x is Product => Boolean(x) && esSobre(x as Product));
   const haySobrePedido = sobrePedidoEnBolsa.length > 0;
@@ -896,22 +931,33 @@ export default function PedirPage() {
 
                 <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   <div style={{ fontWeight: 800, fontSize: 17 }}>¿Cómo lo quieres?</div>
-                  {ZONAS.map((z) => (
-                    <button key={z.id} onClick={() => setZona(z.id)} style={{ ...chip(zona === z.id), minHeight: 52, borderRadius: 14, textAlign: "left", padding: "0 14px" }}>{z.label}</button>
-                  ))}
+                  <button onClick={() => setZona("recoger")} style={{ ...chip(zona === "recoger"), minHeight: 52, borderRadius: 14, textAlign: "left", padding: "0 14px" }}>Paso por él a la carnicería</button>
+                  <button onClick={() => { if (zona === "recoger") setZona(zonaDetectada || ciudadManual || "ezequiel"); }} style={{ ...chip(zona !== "recoger"), minHeight: 52, borderRadius: 14, textAlign: "left", padding: "0 14px" }}>Que me lo lleven a domicilio</button>
                   {zona !== "recoger" && (
                     <>
                       <label htmlFor="dir" style={{ fontSize: 14, fontWeight: 600, marginTop: 4 }}>Dirección de entrega</label>
-                      <input id="dir" value={direccion} onChange={(e) => setDireccion(e.target.value)} placeholder="Calle, número, colonia y una referencia" style={inputStyle} />
+                      <input id="dir" value={direccion} onChange={(e) => setDireccion(e.target.value)} placeholder="Calle, número, colonia y ciudad" autoComplete="street-address" style={inputStyle} />
+                      {zonaDetectada ? (
+                        <div style={{ fontSize: 13, color: C.muted }}>Entrega en <b>{CIUDADES.find((c) => c.id === zonaDetectada)?.label}</b>.</div>
+                      ) : (
+                        <>
+                          <div style={{ fontSize: 14, fontWeight: 600 }}>¿En qué ciudad?</div>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                            {CIUDADES.map((c) => (
+                              <button key={c.id} onClick={() => { setCiudadManual(c.id); setZona(c.id); }} style={chip(ciudadManual === c.id)}>{c.label}</button>
+                            ))}
+                          </div>
+                        </>
+                      )}
                     </>
                   )}
-                  <div style={{ background: planActual.tarde ? C.amberSoft : C.greenSoft, border: `1px solid ${planActual.tarde ? C.amberLine : "transparent"}`, borderRadius: 14, padding: "12px 14px" }}>
+                  {!zonaPendiente && <div style={{ background: planActual.tarde ? C.amberSoft : C.greenSoft, border: `1px solid ${planActual.tarde ? C.amberLine : "transparent"}`, borderRadius: 14, padding: "12px 14px" }}>
                     <div style={{ fontWeight: 800, color: planActual.tarde ? C.amberText : "#1f5c3b" }}>{planActual.titulo}</div>
                     <div style={{ fontSize: 13, color: C.muted }}>{planActual.detalle}</div>
                     {planActual.tarde && (
                       <a href={`tel:+52${TEL_CARNICERIA}`} style={{ display: "inline-block", marginTop: 8, color: C.primary, fontWeight: 800, fontSize: 14 }}>¿Lo necesitas hoy? Llámanos · 441 118 5767</a>
                     )}
-                  </div>
+                  </div>}
                 </div>
 
                 <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
