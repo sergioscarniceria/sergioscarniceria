@@ -13,11 +13,11 @@ const URLS_VALIDAS = [
 ];
 
 const RESPUESTA =
-  "Hola 👋 Este número es automático y solo envía avisos de Sergio's Carnicería; aquí nadie lee los mensajes.\n\n" +
-  "Para atenderte, escríbenos por WhatsApp:\n" +
+  "¡Hola! 👋 Gracias por escribirnos. Este es nuestro número de avisos de Sergio's Carnicería.\n\n" +
+  "Para atenderte como mereces, escríbenos a cualquiera de nuestros WhatsApp y con gusto te ayudamos:\n" +
   "📱 441 118 5767 → https://wa.me/524411185767\n" +
   "📱 441 115 3314 → https://wa.me/524411153314\n\n" +
-  "🛒 Haz tu pedido en línea: https://sergioscarniceria.com/pedir";
+  "🛒 También puedes hacer tu pedido en línea: https://sergioscarniceria.com/pedir";
 
 const RESPUESTA_BAJA =
   "Listo, ya no te enviaremos avisos por este medio. Si necesitas algo, escríbenos al 441 118 5767 (https://wa.me/524411185767).";
