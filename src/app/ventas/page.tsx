@@ -20,6 +20,9 @@ type Item = {
   quantity?: number | null;
   is_fixed_price_piece?: boolean;
   is_excluded_from_discount?: boolean;
+  // Pedido jalado (teléfono / tienda en línea) que todavía no se pesa en mostrador
+  falta_pesar?: boolean;
+  kilos_pedidos?: number;
 };
 
 type Product = {
@@ -231,6 +234,7 @@ const [isPOS, setIsPOS] = useState(false);
 const [prodOrders, setProdOrders] = useState<Ticket[]>([]);
 const [showProdOrders, setShowProdOrders] = useState(false);
 const [pulledOrderId, setPulledOrderId] = useState<string | null>(null);
+const [pulledInfo, setPulledInfo] = useState<{ cliente: string; notas: string; origen: string } | null>(null);
 
 // Báscula Torrey
 const [scaleWeight, setScaleWeight] = useState<number>(0);
@@ -442,10 +446,18 @@ function pullProdOrder(order: Ticket) {
       quantity: oi.quantity ?? undefined,
       sale_type: oi.sale_type || "kg",
       is_fixed_price_piece: oi.is_fixed_price_piece ?? false,
+      // Lo que va por kilo y nadie ha pesado todavía: hay que pesarlo antes del ticket
+      falta_pesar: !(oi.is_fixed_price_piece ?? false) && !(pesado > 0),
+      kilos_pedidos: Number(oi.kilos || 0),
     };
   });
   setItems(loadedItems);
   setPulledOrderId(order.id);
+  setPulledInfo({
+    cliente: order.customer_name || "",
+    notas: (order as { notes?: string | null }).notes || "",
+    origen: (order as { source?: string | null }).source || "",
+  });
   // Cargar cliente del pedido
   if (order.customer_id) {
     setCustomerMode("existente");
@@ -660,6 +672,18 @@ if (isFixedPieceProduct && !Number.isInteger(Number(kilos))) {
     setItems((prev) => prev.filter((i) => i.id !== id));
   }
 
+  // Pesar (o rectificar) un renglón de un pedido jalado
+  function pesarItem(id: string) {
+    const w = scaleConnected ? scaleWeight : Number(kilos);
+    if (!w || w <= 0) {
+      alert(scaleConnected ? "Pon el producto en la báscula para pesarlo" : "Escribe el peso real en kilos y vuelve a tocar Pesar");
+      return;
+    }
+    const peso = Number(Number(w).toFixed(3));
+    setItems((prev) => prev.map((item) => (item.id === id ? { ...item, kilos: peso, prepared_kilos: peso, falta_pesar: false } : item)));
+    setKilos("");
+  }
+
   function changePieceQty(id: string, delta: number) {
     setItems((prev) => prev.map((item) => {
       if (item.id !== id) return item;
@@ -760,6 +784,15 @@ async function deliverTicket(id: string) {
       return;
     }
 
+    // Pedido jalado: no se imprime ticket sin pesar antes lo que va por kilo
+    if (pulledOrderId) {
+      const sinPesar = items.filter((i) => i.falta_pesar);
+      if (sinPesar.length > 0) {
+        alert(`PESA PRIMERO LOS ARTÍCULOS\n\nFalta pesar:\n${sinPesar.map((i) => `• ${i.product}`).join("\n")}\n\nPon cada producto en la báscula y toca "Pesar" en su renglón. Así el ticket sale con el peso real.`);
+        return;
+      }
+    }
+
     setSaving(true);
 
     // Timeout de 20 segundos para evitar cuelgues
@@ -791,9 +824,12 @@ if (pulledOrderId) {
   // Conservar datos del cliente original del pedido y buscar su descuento
   const { data: origOrder } = await supabase
     .from("orders")
-    .select("customer_id, customer_name")
+    .select("customer_id, customer_name, notes, source, captured_by")
     .eq("id", pulledOrderId)
     .single();
+  // Conservar las notas y el origen del pedido (quién pidió, entrega, regalo, pago anticipado…)
+  const notasOriginales = String(origOrder?.notes || "").trim();
+  const origenTxt = origOrder?.source === "telefono" && !notasOriginales.includes("Pedido por teléfono") ? "📞 Pedido por teléfono" : "";
   if (origOrder?.customer_name) customerName = origOrder.customer_name;
   if (origOrder?.customer_id) customerId = origOrder.customer_id;
 
@@ -859,10 +895,10 @@ if (pulledOrderId) {
       source: "pedido_mostrador",
       status: "terminado",
       attendant_name: attendant || null,
-      captured_by: attendant || "Mostrador",
+      captured_by: origOrder?.captured_by || attendant || "Mostrador",
       discount_percent: pulledDiscount,
       discount_amount: Number(pulledDiscountAmount.toFixed(2)),
-      notes: pulledDiscount > 0 ? `Descuento mayoreo ${pulledDiscount}%` : null,
+      notes: [origenTxt, notasOriginales, pulledDiscount > 0 && !notasOriginales.includes("Descuento mayoreo") ? `Descuento mayoreo ${pulledDiscount}%` : ""].filter(Boolean).join(" | ") || null,
     })
     .eq("id", pulledOrderId);
 
@@ -1042,6 +1078,7 @@ if (pulledOrderId) {
    setLastSavedFolio(folio);
 setItems([]);
 setPulledOrderId(null);
+setPulledInfo(null);
 setSelectedProduct("");
 setSelectedCategory(null);
 setSearch("");
@@ -1229,9 +1266,13 @@ const paidTickets = useMemo(() => {
         {pulledOrderId && (
           <div style={{ marginBottom: 10, padding: "10px 16px", borderRadius: 14, background: "rgba(31,122,77,0.10)", border: `1px solid rgba(31,122,77,0.2)`, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <div style={{ fontWeight: 700, fontSize: 14, color: COLORS.success }}>
-              📦 Pedido {ticketFolio(pulledOrderId)} cargado — re-pesa y genera ticket
+              📦 Pedido {ticketFolio(pulledOrderId)}{pulledInfo?.cliente ? ` de ${pulledInfo.cliente}` : ""}{pulledInfo?.origen === "telefono" ? " · por teléfono" : pulledInfo?.origen === "cliente" ? " · tienda en línea" : ""}
+              {pulledInfo?.notas ? <div style={{ fontWeight: 600, fontSize: 12, color: COLORS.text, marginTop: 4 }}>{pulledInfo.notas}</div> : null}
+              <div style={{ fontWeight: 800, fontSize: 13, color: items.some((i) => i.falta_pesar) ? COLORS.danger : COLORS.success, marginTop: 4 }}>
+                {items.some((i) => i.falta_pesar) ? "⚖ PESA PRIMERO LOS ARTÍCULOS: pon cada uno en la báscula y toca “Pesar”. Sin pesar no se imprime el ticket." : "✓ Todo pesado — ya puedes generar el ticket"}
+              </div>
             </div>
-            <button onClick={() => { setPulledOrderId(null); setItems([]); }} style={{ background: "none", border: `1px solid ${COLORS.border}`, borderRadius: 10, padding: "4px 12px", cursor: "pointer", fontSize: 12, color: COLORS.danger, fontWeight: 600 }}>
+            <button onClick={() => { setPulledOrderId(null); setPulledInfo(null); setItems([]); }} style={{ background: "none", border: `1px solid ${COLORS.border}`, borderRadius: 10, padding: "4px 12px", cursor: "pointer", fontSize: 12, color: COLORS.danger, fontWeight: 600 }}>
               Soltar pedido
             </button>
           </div>
@@ -1679,6 +1720,17 @@ const paidTickets = useMemo(() => {
         </span>
       )}
     </div>
+
+              {pulledOrderId && !(item.sale_type === "pieza" && item.is_fixed_price_piece) && (
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, margin: "6px 0", padding: "8px 10px", borderRadius: 10, background: item.falta_pesar ? "rgba(180,35,24,0.08)" : "rgba(31,122,77,0.08)" }}>
+                  <span style={{ fontSize: 12, fontWeight: 800, color: item.falta_pesar ? COLORS.danger : COLORS.success }}>
+                    {item.falta_pesar ? `⚠ FALTA PESAR · pidió ${Number(item.kilos_pedidos || 0)} kg` : "✓ Pesado"}
+                  </span>
+                  <button onClick={() => pesarItem(item.id)} style={{ minHeight: 40, padding: "0 14px", borderRadius: 10, border: 0, background: item.falta_pesar ? COLORS.danger : COLORS.bgSoft, color: item.falta_pesar ? "#fff" : COLORS.text, fontWeight: 800, fontSize: 13, cursor: "pointer" }}>
+                    ⚖ {item.falta_pesar ? "Pesar" : "Volver a pesar"}
+                  </button>
+                </div>
+              )}
 
               <button
                 onClick={() => removeItem(item.id)}

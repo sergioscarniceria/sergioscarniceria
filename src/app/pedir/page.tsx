@@ -49,8 +49,27 @@ type OrderRow = {
   status: string;
   delivery_status: string | null;
   delivery_date: string | null;
+  notes?: string | null;
   order_items: OrderItemRow[];
 };
+
+// Lo comprado en un pedido (sin contar el envío) y el avance de lealtad
+function montoPedido(o: { order_items?: OrderItemRow[] | null }) {
+  return (o.order_items || []).reduce((a, it) => {
+    if (it.product === "Envío a domicilio") return a;
+    const q = it.is_fixed_price_piece || it.sale_type === "pieza" ? Number(it.quantity || 0) : Number(it.kilos || 0);
+    return a + Number(it.price || 0) * q;
+  }, 0);
+}
+function lealtadDe(pedidos: { status?: string | null; notes?: string | null; order_items?: OrderItemRow[] | null }[]) {
+  const validos = pedidos.filter((o) => o.status !== "cancelado");
+  const acumulado = validos.reduce((a, o) => a + montoPedido(o), 0);
+  const ganados = Math.floor(acumulado / MONTO_PARA_REGALO);
+  const dados = validos.filter((o) => String(o.notes || "").includes(MARCA_LEALTAD)).length;
+  const toca = ganados > dados;
+  const enCiclo = acumulado % MONTO_PARA_REGALO;
+  return { n: validos.length, toca, falta: Math.max(1, Math.ceil(MONTO_PARA_REGALO - enCiclo)), avance: toca ? 1 : enCiclo / MONTO_PARA_REGALO };
+}
 
 type Zona = "recoger" | "ezequiel" | "tequisquiapan" | "sanjuan" | "cadereyta" | "queretaro";
 type Pago = "tienda" | "transferencia" | "mercadopago";
@@ -75,7 +94,10 @@ const C = {
 const TEL_CARNICERIA = "4411185767";
 const CARRITO_KEY = "sergios_carrito_v1";
 const REGALO = { producto: "Pastor", kilos: 0.5 };
-const PEDIDOS_PARA_REGALO = 6;
+// Lealtad: ½ kg de pastor por cada $6,000 acumulados en pedidos de la tienda en línea
+const MONTO_PARA_REGALO = 6000;
+const MARCA_WEB = "tienda en línea";
+const MARCA_LEALTAD = "REGALO LEALTAD";
 const MINIMO_REGALO = 500; // compra mínima (aprox.) para llevarse el regalo
 
 const ZONAS: { id: Zona; label: string }[] = [
@@ -124,7 +146,7 @@ const PAGOS: { id: Pago; label: string; sub: string }[] = [
   { id: "mercadopago", label: "Pagar ahora con tarjeta", sub: "Mercado Pago · se cobra el aproximado y la diferencia del peso se ajusta al entregar" },
 ];
 
-const PAQUETES: { id: string; nombre: string; para: string; items: { p: string; q: number }[] }[] = [
+const PAQUETES: { id: string; nombre: string; para: string; cocinado?: boolean; items: { p: string; q: number }[] }[] = [
   {
     id: "asada4",
     nombre: "Carne asada para 4",
@@ -152,8 +174,9 @@ const PAQUETES: { id: string; nombre: string; para: string; items: { p: string; 
   {
     id: "barbacoa6",
     nombre: "Barbacoa para 6",
-    para: "2 kg de carne para barbacoa",
-    items: [{ p: "Carne para barbacoa", q: 2 }],
+    para: "2 kg de barbacoa ya hecha, lista para servir",
+    cocinado: true,
+    items: [{ p: "Barbacoa", q: 2 }],
   },
   {
     id: "quincena",
@@ -471,11 +494,11 @@ export default function PedirPage() {
     setDireccion((d) => d || cli?.address || "");
     const { data: ords } = await supabase
       .from("orders")
-      .select("id, created_at, status, delivery_status, delivery_date, order_items(product, kilos, quantity, price, sale_type, is_fixed_price_piece)")
+      .select("id, created_at, status, delivery_status, delivery_date, notes, order_items(product, kilos, quantity, price, sale_type, is_fixed_price_piece)")
       .eq("customer_id", perfil.customer_id)
-      .eq("source", "cliente")
+      .ilike("notes", `%${MARCA_WEB}%`)
       .order("created_at", { ascending: false })
-      .limit(20);
+      .limit(300);
     setPedidosApp((ords as OrderRow[]) || []);
   }
 
@@ -560,8 +583,9 @@ export default function PedirPage() {
   }, [products, busqueda, categoria, esMayoreo]);
 
   const ultimoPedido = pedidosApp[0];
-  const pedidosParaLealtad = pedidosApp.filter((o) => o.status !== "cancelado").length;
-  const tocaRegalo = !esMayoreo && (!userId || pedidosParaLealtad === 0 || pedidosParaLealtad % PEDIDOS_PARA_REGALO === PEDIDOS_PARA_REGALO - 1);
+  const lealtad = lealtadDe(pedidosApp);
+  const pedidosParaLealtad = lealtad.n;
+  const tocaRegalo = !esMayoreo && (!userId || pedidosParaLealtad === 0 || lealtad.toca);
 
   // ── carrito
   function agregar(nombreP: string, qty: number, prep?: string) {
@@ -655,15 +679,17 @@ export default function PedirPage() {
     // ¿Le toca el regalo? (primer pedido por la app, o cada 6 pedidos)
     const { data: previos } = await supabase
       .from("orders")
-      .select("id")
+      .select("id, status, notes, order_items(product, kilos, quantity, price, sale_type, is_fixed_price_piece)")
       .eq("customer_id", cid)
-      .eq("source", "cliente")
-      .neq("status", "cancelado");
-    const n = (previos || []).length;
+      .ilike("notes", `%${MARCA_WEB}%`)
+      .neq("status", "cancelado")
+      .limit(300);
+    const lealtadAhora = lealtadDe((previos as unknown as OrderRow[]) || []);
+    const n = lealtadAhora.n;
     // Mayoreo ya tiene su descuento: no lleva regalo de pastor.
     const { data: tipoRow } = await supabase.from("customers").select("customer_type").eq("id", cid).maybeSingle();
     const esMay = tipoRow?.customer_type === "mayoreo";
-    const regalo = !esMay && (n === 0 || n % PEDIDOS_PARA_REGALO === PEDIDOS_PARA_REGALO - 1) && totalCarrito >= MINIMO_REGALO;
+    const regalo = !esMay && (n === 0 || lealtadAhora.toca) && totalCarrito >= MINIMO_REGALO;
     const regaloProd = prod(REGALO.producto);
 
     const pagoLabel = PAGOS.find((x) => x.id === pago)!.label;
@@ -1025,6 +1051,8 @@ export default function PedirPage() {
             ultimoPedido={ultimoPedido}
             pedidosParaLealtad={esMayoreo ? 0 : pedidosParaLealtad}
             tocaRegalo={tocaRegalo}
+            faltaLealtad={lealtad.falta}
+            avanceLealtad={lealtad.avance}
             paquetes={paquetes}
             categorias={categorias}
             categoria={categoria}
@@ -1155,6 +1183,8 @@ type InicioProps = {
   ultimoPedido?: OrderRow;
   pedidosParaLealtad: number;
   tocaRegalo: boolean;
+  faltaLealtad: number;
+  avanceLealtad: number;
   paquetes: (typeof PAQUETES[number] & { total: number })[];
   categorias: string[];
   categoria: string | null;
@@ -1175,10 +1205,9 @@ type InicioProps = {
 };
 
 function Inicio(props: InicioProps) {
-  const { nombre, logged, ultimoPedido, pedidosParaLealtad, tocaRegalo, paquetes, categorias, categoria, setCategoria, busqueda, setBusqueda, buscarRef, lista, masPedidos, precio, prod, onAgregarPaquete, onAgregar, onDetalle, onRepetir, chip, h2 } = props;
+  const { nombre, logged, ultimoPedido, pedidosParaLealtad, tocaRegalo, faltaLealtad, avanceLealtad, paquetes, categorias, categoria, setCategoria, busqueda, setBusqueda, buscarRef, lista, masPedidos, precio, prod, onAgregarPaquete, onAgregar, onDetalle, onRepetir, chip, h2 } = props;
   const [agregado, setAgregado] = useState<string | null>(null);
   const avisar = (k: string) => { setAgregado(k); setTimeout(() => setAgregado((a) => (a === k ? null : a)), 1200); };
-  const enLealtad = pedidosParaLealtad % PEDIDOS_PARA_REGALO;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20, padding: "16px 16px 0" }}>
@@ -1199,13 +1228,12 @@ function Inicio(props: InicioProps) {
       {logged && pedidosParaLealtad > 0 && (
         <div style={{ background: C.primarySoft, borderRadius: 16, padding: "14px 16px", display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ fontSize: 15, fontWeight: 800 }}>
-            {tocaRegalo ? `¡En este pedido te toca tu ½ kg de pastor gratis! (en compras desde $${MINIMO_REGALO})` : `Te faltan ${PEDIDOS_PARA_REGALO - 1 - enLealtad} pedidos para tu ½ kg de pastor gratis`}
+            {tocaRegalo ? `¡En este pedido te toca tu ½ kg de pastor gratis! (en compras desde $${MINIMO_REGALO})` : `Te faltan ${dinero(faltaLealtad)} en compras para tu ½ kg de pastor gratis`}
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: `repeat(${PEDIDOS_PARA_REGALO}, minmax(0, 1fr))`, gap: 6 }}>
-            {Array.from({ length: PEDIDOS_PARA_REGALO }).map((_, i) => (
-              <span key={i} style={{ height: 10, borderRadius: 5, background: i < enLealtad + 1 ? C.primary : "#e2c9bf" }} />
-            ))}
+          <div style={{ height: 10, borderRadius: 5, background: "#e2c9bf", overflow: "hidden" }}>
+            <div style={{ height: "100%", width: `${Math.max(4, Math.min(100, Math.round(avanceLealtad * 100)))}%`, background: C.primary, borderRadius: 5 }} />
           </div>
+          <div style={{ fontSize: 12, color: C.muted }}>Cada {dinero(MONTO_PARA_REGALO)} que juntas en tus pedidos en línea te regalamos ½ kg de pastor.</div>
         </div>
       )}
 
@@ -1255,7 +1283,7 @@ function Inicio(props: InicioProps) {
                     <Foto p={prod(pq.items[0].p)} alto={90} />
                     <div style={{ padding: 10, display: "flex", flexDirection: "column", gap: 2, flex: 1 }}>
                       <div style={{ fontWeight: 800, fontSize: 14 }}>{pq.nombre}</div>
-                      <div style={{ fontSize: 11, fontWeight: 700, color: C.amberText }}>Sin cocinar · listo para tu asador u olla</div>
+                      <div style={{ fontSize: 11, fontWeight: 700, color: pq.cocinado ? C.green : C.amberText }}>{pq.cocinado ? "Ya cocinada · lista para servir" : "Carne fresca · tú la cocinas en casa"}</div>
                       <div style={{ fontSize: 12, color: C.muted, flex: 1, lineHeight: 1.45 }}>
                         {pq.items.map((i) => {
                           const pr = prod(i.p);
