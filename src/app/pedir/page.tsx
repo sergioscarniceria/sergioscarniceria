@@ -115,7 +115,7 @@ const CIUDADES: { id: Zona; label: string }[] = [
   { id: "tequisquiapan", label: "Tequisquiapan" },
   { id: "sanjuan", label: "San Juan del Río" },
   { id: "cadereyta", label: "Cadereyta" },
-  { id: "queretaro", label: "Querétaro" },
+  { id: "queretaro", label: "Querétaro / El Marqués" },
 ];
 function detectarZona(texto: string): Zona | null {
   const t = (texto || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
@@ -123,13 +123,16 @@ function detectarZona(texto: string): Zona | null {
   if (/san juan del rio|\bsjr\b/.test(t)) return "sanjuan";
   if (/cadereyta/.test(t)) return "cadereyta";
   if (/ezequiel/.test(t)) return "ezequiel";
-  if (/\bqueretaro\b/.test(t)) return "queretaro";
+  if (/\bqueretaro\b|\bel marques\b/.test(t)) return "queretaro";
   return null;
 }
 
 // Rutas foráneas: solo salen con el pedido pagado antes.
 // Envío fuera de Ezequiel Montes: gratis desde $300 de compra; si no, se cobra por distancia.
 const MINIMO_ENVIO_GRATIS = 300;
+// Querétaro y El Marqués quedan lejos: ahí el envío gratis es desde $1,500.
+const MINIMO_ENVIO_GRATIS_ZONA: Partial<Record<Zona, number>> = { queretaro: 1500 };
+const minimoEnvioGratis = (z: Zona) => MINIMO_ENVIO_GRATIS_ZONA[z] ?? MINIMO_ENVIO_GRATIS;
 const ENVIO: Record<Zona, number> = { recoger: 0, ezequiel: 0, tequisquiapan: 200, sanjuan: 200, cadereyta: 200, queretaro: 400 };
 const ENVIO_PRODUCTO = "Envío a domicilio"; // existe en el catálogo (inactivo, sin descuento ni puntos)
 
@@ -550,7 +553,7 @@ export default function PedirPage() {
   const promoVino = products.find((p) => p.id === PROMO_VINO_ID) || null;
   const vinoEnBolsa = Boolean(promoVino && cart.some((l) => l.name === promoVino.name));
   const totalSinVino = cart.reduce((a, l) => (promoVino && l.name === promoVino.name ? a : a + lineaTotal(l)), 0);
-  const costoEnvio = ENVIO[zona] > 0 && totalCarrito < MINIMO_ENVIO_GRATIS ? ENVIO[zona] : 0;
+  const costoEnvio = ENVIO[zona] > 0 && totalCarrito < minimoEnvioGratis(zona) ? ENVIO[zona] : 0;
   const totalConEnvio = totalCarrito + costoEnvio;
   const piezasCarrito = cart.length;
 
@@ -718,7 +721,7 @@ export default function PedirPage() {
     const partesNota = [
       "🛒 Pedido de la tienda en línea",
       `Pago: ${pagoLabel}`,
-      costoEnvio > 0 ? `🚚 ENVÍO: ${dinero(costoEnvio)} (compra menor a ${dinero(MINIMO_ENVIO_GRATIS)})` : "",
+      costoEnvio > 0 ? `🚚 ENVÍO: ${dinero(costoEnvio)} (compra menor a ${dinero(minimoEnvioGratis(zona))})` : "",
       PREPAGO.has(zona) ? "⚠ PAGO ANTICIPADO OBLIGATORIO: no sale a ruta sin pago confirmado" : "",
       haySobrePedido ? `⏳ SOBRE PEDIDO (1 a 2 días, PAGO ANTICIPADO): ${sobrePedidoEnBolsa.map((x) => x.name).join(", ")}` : "",
       `Entrega: ${plan.titulo}`,
@@ -1053,7 +1056,7 @@ export default function PedirPage() {
                   <div style={{ display: "flex", justifyContent: "space-between" }}><span>Envío</span>{costoEnvio > 0 ? <span style={{ fontWeight: 700 }}>{dinero(costoEnvio)}</span> : <span style={{ color: C.green, fontWeight: 700 }}>Gratis</span>}</div>
                   {costoEnvio > 0 && (
                     <div style={{ background: C.amberSoft, border: `1px solid ${C.amberLine}`, color: C.amberText, borderRadius: 10, padding: "8px 10px", fontSize: 13, fontWeight: 600 }}>
-                      🚚 Agrega {dinero(Math.ceil(MINIMO_ENVIO_GRATIS - totalCarrito))} más y tu envío sale gratis.
+                      🚚 Agrega {dinero(Math.ceil(minimoEnvioGratis(zona) - totalCarrito))} más y tu envío sale gratis.
                       <button onClick={() => setVista("inicio")} style={{ marginLeft: 6, border: 0, background: "none", padding: 0, color: C.primary, fontWeight: 800, fontSize: 13, cursor: "pointer", textDecoration: "underline" }}>Agregar algo más</button>
                     </div>
                   )}
