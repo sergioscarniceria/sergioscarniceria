@@ -430,6 +430,27 @@ export default function PedirPage() {
     }
   }
 
+  // Recorrido del visitante (sin datos personales): hasta dónde llega antes de irse.
+  const etapasMarcadas = useRef<Set<string>>(new Set());
+  function marcarEtapa(e: string) {
+    try {
+      if (etapasMarcadas.current.has(e)) return;
+      etapasMarcadas.current.add(e);
+      let v = localStorage.getItem("sergios_visitante");
+      if (!v) {
+        v = (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`);
+        localStorage.setItem("sergios_visitante", v);
+      }
+      fetch("/api/tienda/visita", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ v, e, s: Boolean(userId) }), keepalive: true }).catch(() => {});
+    } catch {
+      /* no se cuenta */
+    }
+  }
+  useEffect(() => { if (cart.length > 0) marcarEtapa("bolsa"); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [cart.length]);
+  useEffect(() => { if (vista === "carrito") marcarEtapa("carrito"); if (vista === "listo") marcarEtapa("pedido"); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [vista]);
+  useEffect(() => { if (showLogin) marcarEtapa("registro"); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [showLogin]);
+  useEffect(() => { if (userId) marcarEtapa("sesion"); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [userId]);
+
   async function cargarTodo() {
     setLoading(true);
     const [{ data: prods }] = await Promise.all([
