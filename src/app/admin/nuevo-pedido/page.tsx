@@ -1251,7 +1251,7 @@ export default function NuevoPedidoPage() {
                   <option value="">-- Selecciona quién captura --</option>
                   <option value="Cari">Cari</option>
                   <option value="Celeste">Celeste</option>
-                  <option value="Jessie">Jessie</option>
+                  <option value="Esthela">Esthela</option>
                   <option value="Sergio">Sergio</option>
                 </select>
 
