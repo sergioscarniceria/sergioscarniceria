@@ -209,6 +209,8 @@ const [printTicketData, setPrintTicketData] = useState<{
   attendant: string;
   items: Item[];
   total: number;
+  entrega?: string;
+  repartidor?: string;
 } | null>(null);
 
 // Empleado atendiendo
@@ -239,7 +241,7 @@ const [pulledOrderId, setPulledOrderId] = useState<string | null>(null);
 const [showClientScan, setShowClientScan] = useState(false);
 const [clientScanCam, setClientScanCam] = useState(false);
 const [clientScanMsg, setClientScanMsg] = useState("");
-const [pulledInfo, setPulledInfo] = useState<{ cliente: string; notas: string; origen: string } | null>(null);
+const [pulledInfo, setPulledInfo] = useState<{ cliente: string; notas: string; origen: string; entrega?: string; repartidor?: string } | null>(null);
 
 // Báscula Torrey
 const [scaleWeight, setScaleWeight] = useState<number>(0);
@@ -508,6 +510,8 @@ function pullProdOrder(order: Ticket) {
     cliente: order.customer_name || "",
     notas: (order as { notes?: string | null }).notes || "",
     origen: (order as { source?: string | null }).source || "",
+    entrega: (order as { delivery_address?: string | null }).delivery_address || "",
+    repartidor: (order as { driver_notes?: string | null }).driver_notes || "",
   });
   // Cargar cliente del pedido
   if (order.customer_id) {
@@ -525,7 +529,7 @@ async function loadProdOrders() {
     const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
     const { data } = await supabase
       .from("orders")
-      .select(`id, customer_name, customer_id, status, source, notes, created_at, payment_status, order_items (id, product, kilos, prepared_kilos, price, sale_type, quantity, is_fixed_price_piece)`)
+      .select(`id, customer_name, customer_id, status, source, notes, delivery_address, driver_notes, created_at, payment_status, order_items (id, product, kilos, prepared_kilos, price, sale_type, quantity, is_fixed_price_piece)`)
       .not("source", "in", "(mostrador,caja_manual,pedido_mostrador)")
       .or("payment_status.eq.pendiente,payment_status.is.null")
       .not("status", "eq", "cancelado")
@@ -1099,6 +1103,8 @@ if (pulledOrderId) {
      attendant: attendant || "",
      items: savedItems,
      total: ticketTotal,
+     entrega: pulledInfo?.entrega || "",
+     repartidor: pulledInfo?.repartidor || "",
    });
 
    // Auto-imprimir inmediatamente (sin doble clic)
@@ -1120,6 +1126,8 @@ if (pulledOrderId) {
      qrData: orderId,
      type: "venta",
      notes: saveDiscount > 0 ? `Mayoreo ${saveDiscount}%` : undefined,
+     deliveryAddress: pulledInfo?.entrega || null,
+     driverNotes: pulledInfo?.repartidor || null,
    };
    smartPrintTicket(ticketForPrint);
 
@@ -1319,6 +1327,7 @@ const paidTickets = useMemo(() => {
             <div style={{ fontWeight: 700, fontSize: 14, color: COLORS.success }}>
               📦 Pedido {ticketFolio(pulledOrderId)}{pulledInfo?.cliente ? ` de ${pulledInfo.cliente}` : ""}{pulledInfo?.origen === "telefono" ? " · por teléfono" : pulledInfo?.origen === "cliente" ? " · tienda en línea" : ""}
               {pulledInfo?.notas ? <div style={{ fontWeight: 600, fontSize: 12, color: COLORS.text, marginTop: 4 }}>{pulledInfo.notas}</div> : null}
+              {pulledInfo?.repartidor ? <div style={{ fontWeight: 700, fontSize: 12, color: COLORS.text, marginTop: 4 }}>🛵 Repartidor: {pulledInfo.repartidor}</div> : null}
               <div style={{ fontWeight: 800, fontSize: 13, color: items.some((i) => i.falta_pesar) ? COLORS.danger : COLORS.success, marginTop: 4 }}>
                 {items.some((i) => i.falta_pesar) ? "⚖ PESA PRIMERO LOS ARTÍCULOS: pon cada uno en la báscula y toca “Pesar”. Sin pesar no se imprime el ticket." : "✓ Todo pesado — ya puedes generar el ticket"}
               </div>
@@ -2059,6 +2068,8 @@ const paidTickets = useMemo(() => {
                     total: d.total,
                     qrData: d.orderId,
                     type: "venta",
+                    deliveryAddress: d.entrega || null,
+                    driverNotes: d.repartidor || null,
                   };
                   smartPrintTicket(ticketForPrint);
                 }}

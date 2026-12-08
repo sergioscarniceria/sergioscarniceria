@@ -330,6 +330,9 @@ export type TicketData = {
   change?: number;
   qrData?: string;
   notes?: string | null;
+  // Pedidos con entrega: dirección y notas para el repartidor, impresas al pie
+  deliveryAddress?: string | null;
+  driverNotes?: string | null;
   type?: "venta" | "pedido" | "cobro";
   // Crédito / Pagaré
   dueDate?: string | null;
@@ -338,6 +341,10 @@ export type TicketData = {
 
 function money(n: number): string {
   return String(Math.ceil(n));
+}
+
+function escTxt(t: string): string {
+  return t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 function itemTotal(item: TicketItem): number {
@@ -460,6 +467,21 @@ export function buildTicketBytes(ticket: TicketData): number[] {
   if (ticket.notes) {
     b.push(...line(""));
     b.push(...line(`Nota: ${ticket.notes}`));
+  }
+
+  // Datos para el repartidor: van en el papel para que no dependa de ver el iPad
+  const soloTexto = (t?: string | null) => String(t || "").replace(/[^\x20-\x7E\u00A1-\u00FF]/g, " ").replace(/\s+/g, " ").trim();
+  const entregaTxt = soloTexto(ticket.deliveryAddress);
+  const repartidorTxt = soloTexto(ticket.driverNotes);
+  if (entregaTxt || repartidorTxt) {
+    b.push(...line(""));
+    b.push(...separatorLine("="));
+    b.push(...CMD.BOLD_ON);
+    b.push(...line("PARA EL REPARTIDOR"));
+    if (entregaTxt) b.push(...wrappedLines(`ENTREGAR EN: ${entregaTxt}`));
+    if (repartidorTxt) b.push(...wrappedLines(`NOTAS: ${repartidorTxt}`));
+    b.push(...CMD.BOLD_OFF);
+    b.push(...separatorLine("="));
   }
 
   // Feed + Cut
@@ -749,6 +771,7 @@ export async function browserPrintTicket(ticket: TicketData): Promise<void> {
     <div>Gracias por su compra!</div>
   </div>
   ${ticket.notes ? `<p style="margin-top:6px;font-size:10px">Nota: ${ticket.notes}</p>` : ""}
+  ${ticket.deliveryAddress || ticket.driverNotes ? `<div style="margin-top:8px;border:2px solid #000;padding:6px;font-size:13px;font-weight:bold;text-align:left"><div style="text-align:center">PARA EL REPARTIDOR</div>${ticket.deliveryAddress ? `<div>ENTREGAR EN: ${escTxt(ticket.deliveryAddress)}</div>` : ""}${ticket.driverNotes ? `<div>NOTAS: ${escTxt(ticket.driverNotes)}</div>` : ""}</div>` : ""}
 </body></html>`;
 
   const win = window.open("", "_blank", "width=350,height=600");
