@@ -11,6 +11,7 @@ import { resilientQuery } from "@/lib/resilience";
 import { logAudit } from "@/lib/audit-log";
 import QrScanner from "@/components/QrScanner";
 import { enviarPorWhatsApp, textoTicket } from "@/lib/whatsappEnvio";
+import { getCaja } from "@/lib/caja";
 import { smartPrintTicket, smartPrintCreditTicket, openCashDrawer, type TicketData } from "@/lib/printer";
 import PrinterButton from "@/components/PrinterButton";
 import { moneyRound, roundingDiff } from "@/lib/money";
@@ -28,6 +29,7 @@ type PendienteRepartidor = {
   delivery_person: string;
   delivery_change_out: number; // cambio de caja que se llevó para el cliente
   created_at: string;
+  caja?: number | null;        // caja que cobró el ticket y dio el cambio
   customer_name: string;
 };
 
@@ -556,7 +558,7 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
       supabase.from("employees").select("name, position").eq("is_active", true).order("name"),
       supabase
         .from("cash_movements")
-        .select("id, reference_id, amount, delivery_person, delivery_change_out, created_at")
+        .select("id, reference_id, amount, delivery_person, delivery_change_out, created_at, caja")
         .eq("payment_method", "repartidor")
         .is("delivery_cash_received_at", null)
         .eq("is_cancelled", false)
@@ -1008,8 +1010,20 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
     const ahora = new Date();
     const fechaLocal = (d: Date) => d.toLocaleDateString("es-MX", { timeZone: "America/Mexico_City" });
     const mismoDia = fechaLocal(new Date(pend.created_at)) === fechaLocal(ahora);
+    // El cobro solo "se convierte" en efectivo si el dinero llega a la MISMA caja que lo
+    // cobró y esa caja no ha hecho corte desde entonces. Si lo recibe la otra caja, o ya
+    // hubo corte, entra como ingreso aparte en ESTA caja para que cada cajón cuadre.
+    const cajaAqui = getCaja();
+    const mismaCaja = Number(pend.caja || 1) === cajaAqui;
+    let huboCorte = false;
+    if (mismoDia && mismaCaja) {
+      const { data: cortes, error: errCorte } = await supabase
+        .from("cash_closures").select("id").eq("caja", cajaAqui).gt("created_at", pend.created_at).limit(1);
+      if (errCorte) { setEntregandoId(null); alert("No se pudo verificar el corte. Intenta de nuevo."); return; }
+      huboCorte = (cortes || []).length > 0;
+    }
     let error: { message: string } | null = null;
-    if (mismoDia) {
+    if (mismoDia && mismaCaja && !huboCorte) {
       // Mismo día: el cobro pasa a efectivo normal y entra al corte de hoy.
       const res = await supabase
         .from("cash_movements")
@@ -1039,6 +1053,7 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
           cashier_name: cashierName || null,
           delivery_person: pend.delivery_person,
           delivery_cash_received_at: ahora.toISOString(),
+          caja: cajaAqui,
         }]);
         error = res2.error;
       }
@@ -1202,6 +1217,7 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
         payment_method: method,
         reference_id: ticket.id,
         cashier_name: cashierName || null,
+        caja: getCaja(),
       };
       // Con qué pagó y cuánto cambio se dio: queda en el historial de caja
       // por si después hay duda. Se registra en el primer ticket del cobro.
@@ -1468,9 +1484,9 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
       const tEf = moneyRound(proportion * mEf);
       const tTa = moneyRound(proportion * mTa);
       const tTr = moneyRound(proportion * mTr);
-      if (tEf > 0) movements.push({ type: "venta", source: "cobranza", amount: tEf, rounding_amount: 0, payment_method: "efectivo", reference_id: ticket.id, cashier_name: cashierName || null });
-      if (tTa > 0) movements.push({ type: "venta", source: "cobranza", amount: tTa, rounding_amount: 0, payment_method: "tarjeta", reference_id: ticket.id, cashier_name: cashierName || null });
-      if (tTr > 0) movements.push({ type: "venta", source: "cobranza", amount: tTr, rounding_amount: 0, payment_method: "transferencia", reference_id: ticket.id, cashier_name: cashierName || null });
+      if (tEf > 0) movements.push({ type: "venta", source: "cobranza", amount: tEf, rounding_amount: 0, payment_method: "efectivo", reference_id: ticket.id, cashier_name: cashierName || null, caja: getCaja() });
+      if (tTa > 0) movements.push({ type: "venta", source: "cobranza", amount: tTa, rounding_amount: 0, payment_method: "tarjeta", reference_id: ticket.id, cashier_name: cashierName || null, caja: getCaja() });
+      if (tTr > 0) movements.push({ type: "venta", source: "cobranza", amount: tTr, rounding_amount: 0, payment_method: "transferencia", reference_id: ticket.id, cashier_name: cashierName || null, caja: getCaja() });
     }
     // Aplicar redondeo al primer movimiento
     if (movements.length > 0) movements[0].rounding_amount = roundingDiff(finalTotal);
@@ -1641,6 +1657,18 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
       setCancelError("Este ticket ya estaba cancelado.");
       setSaving(false);
       return;
+    }
+
+    // Un ticket ya cobrado se cancela en la caja que lo cobró: de ese cajón sale el dinero.
+    {
+      const { data: movsTicket } = await supabase
+        .from("cash_movements").select("caja").eq("reference_id", selectedTicket.id).eq("is_cancelled", false);
+      const otra = (movsTicket || []).find((m: { caja: number | null }) => Number(m.caja || 1) !== getCaja());
+      if (otra) {
+        setCancelError(`Este ticket se cobró en la Caja ${Number(otra.caja || 1)}. Cancélalo desde esa caja: de ese cajón debe salir el dinero.`);
+        setSaving(false);
+        return;
+      }
     }
 
     const cancellerName = emp.name;
@@ -2493,6 +2521,7 @@ if (customerMode === "existente" && selectedCustomerId) {
       payment_method: method,
       reference_id: orderData.id,
       cashier_name: cashierName || null,
+      caja: getCaja(),
     },
   ]);
 
@@ -2528,8 +2557,11 @@ if (cashError) {
       type: "cobro",
       paymentMethod: method,
     };
-    smartPrintTicket(ticketForPrint);
-    openCashDrawer().catch(() => {});
+    // La Caja 2 no tiene impresora ni cajón: su ticket se manda por WhatsApp desde el historial.
+    if (getCaja() !== 2) {
+      smartPrintTicket(ticketForPrint);
+      openCashDrawer().catch(() => {});
+    }
   } catch (printErr) {
     console.log("Error al imprimir ticket manual:", printErr);
   }
@@ -2670,7 +2702,7 @@ if (cashError) {
       <div style={shellStyle}>
         <div style={topBarStyle}>
           <div>
-            <h1 style={{ margin: 0, color: COLORS.text }}>Cobranza</h1>
+            <h1 style={{ margin: 0, color: COLORS.text }}>Cobranza <span style={{ fontSize: 14, fontWeight: 800, padding: "4px 10px", borderRadius: 999, background: getCaja() === 2 ? "#1f5c3b" : "rgba(92,27,17,0.10)", color: getCaja() === 2 ? "#fff" : COLORS.text, verticalAlign: "middle" }}>Caja {getCaja()}</span></h1>
             <p style={{ margin: "6px 0 0 0", color: COLORS.muted }}>
               Cajera: <strong>{cashierName}</strong>
             </p>

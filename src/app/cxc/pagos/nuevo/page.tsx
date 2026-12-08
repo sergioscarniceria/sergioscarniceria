@@ -3,6 +3,11 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { enviarPorWhatsApp, textoAbono } from "@/lib/whatsappEnvio";
+import { getCaja } from "@/lib/caja";
+
+function quienCobra(): string | null {
+  try { return window.sessionStorage.getItem("pin_name") || null; } catch { return null; }
+}
 import { getSupabaseClient } from "@/lib/supabase";
 import { logAudit } from "@/lib/audit-log";
 
@@ -288,7 +293,9 @@ export default function NuevoPagoCxcPage() {
 
   // Abrir la ventana del recibo AHORA, dentro del clic, para que el navegador
   // no la bloquee. Se llena al terminar de guardar.
-  const receiptWin = window.open("", "_blank", "width=320,height=600");
+  // La Caja 2 no tiene impresora: ahí el recibo se manda por WhatsApp (franja verde).
+  const sinImpresora = getCaja() === 2;
+  const receiptWin = sinImpresora ? null : window.open("", "_blank", "width=320,height=600");
   let receiptUsed = false;
   const closeUnusedReceipt = () => {
     if (!receiptUsed && receiptWin && !receiptWin.closed) receiptWin.close();
@@ -325,6 +332,9 @@ export default function NuevoPagoCxcPage() {
         amount: Number(paymentAmount.toFixed(2)),
         payment_method: paymentMethod,
         reference_id: paymentData.id,
+        // Quién recibió el abono y en qué caja entró el dinero
+        cashier_name: quienCobra(),
+        caja: getCaja(),
       },
     ]);
 
@@ -403,7 +413,7 @@ export default function NuevoPagoCxcPage() {
 
     // ─── Imprimir ticket de abono ───
     receiptUsed = true;
-    printAbonoTicket({
+    if (!sinImpresora) printAbonoTicket({
       customerName: selectedCustomer.name,
       paymentDate,
       paymentAmount,

@@ -6,6 +6,7 @@ import { reponerInventarioDeVenta } from "@/lib/inventory";
 import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { getSupabaseClient } from "@/lib/supabase";
 import { verificarCodigoEmpleado } from "@/lib/verificar-codigo";
+import { getCaja, setCajaEquipo, otraCaja, esClaveAdmin, type NumCaja } from "@/lib/caja";
 import * as XLSX from "xlsx";
 import { printCashCut, smartPrintTicket, type CashCutData, type TicketData } from "@/lib/printer";
 import { logAudit } from "@/lib/audit-log";
@@ -59,6 +60,7 @@ type Movement = {
   delivery_person?: string | null;
   delivery_cash_received_at?: string | null;
   delivery_change_out?: number | null;
+  caja?: number | null;
 };
 
 type OrderItem = {
@@ -74,6 +76,7 @@ type OrderItem = {
 
 type CashClosure = {
   id: string;
+  caja?: number | null;
   closure_date: string;
   expected_cash: number | null;
   counted_cash: number | null;
@@ -293,7 +296,10 @@ function typeName(t?: string | null) {
   if (t === "cxc_pago") return "Cobro CxC";
   if (t === "venta") return "Venta";
   if (t === "gasto") return "Gasto";
-  if (t === "entrega_repartidor") return "Repartidor entregó efectivo (de otro día)";
+  if (t === "entrega_repartidor") return "Repartidor entregó efectivo (de otro día o de la otra caja)";
+  if (t === "traspaso_salida") return "Traspaso enviado a la otra caja";
+  if (t === "traspaso_entrada") return "Traspaso recibido de la otra caja";
+  if (t === "reconteo") return "Reconteo";
   return t || "Movimiento";
 }
 
@@ -347,6 +353,28 @@ export default function CajaPage() {
   useEffect(() => {
     try { setUserRole(sessionStorage.getItem("pin_role") || ""); } catch {}
   }, []);
+
+  // ─── Caja 1 / Caja 2 ───
+  // cajaEquipo: la caja de ESTA computadora (lo que registre va a ese cajón).
+  // cajaVista: la caja que se está viendo; la otra caja es solo de consulta.
+  const [cajaEquipo, setCajaEquipoState] = useState<NumCaja>(() => (typeof window !== "undefined" ? getCaja() : 1));
+  const [cajaVista, setCajaVista] = useState<NumCaja>(() => (typeof window !== "undefined" ? getCaja() : 1));
+  const soloConsulta = cajaVista !== cajaEquipo;
+  const quienEsta = () => { try { return sessionStorage.getItem("pin_name") || sessionStorage.getItem("pin_role") || null; } catch { return null; } };
+  function avisoSoloConsulta(): boolean {
+    if (!soloConsulta) return false;
+    alert(`Estás viendo la Caja ${cajaVista}, pero esta computadora es la Caja ${cajaEquipo}.\n\nPara registrar algo, regresa a la pestaña de la Caja ${cajaEquipo}.`);
+    return true;
+  }
+  const [showTraspaso, setShowTraspaso] = useState(false);
+  const [traspasoMonto, setTraspasoMonto] = useState("");
+  const [traspasoNota, setTraspasoNota] = useState("");
+  const [traspasoPin, setTraspasoPin] = useState("");
+  const [traspasoError, setTraspasoError] = useState("");
+  const [traspasoGuardando, setTraspasoGuardando] = useState(false);
+  const [showCambiarCaja, setShowCambiarCaja] = useState(false);
+  const [cambiarCajaPin, setCambiarCajaPin] = useState("");
+  const [cambiarCajaError, setCambiarCajaError] = useState("");
 
   // State
   const [tab, setTab] = useState<Tab>("resumen");
@@ -446,14 +474,23 @@ export default function CajaPage() {
     try {
       const start = mxToISO(dateFrom, "start");
       const end = mxToISO(dateTo, "end");
-      const { data } = await supabase
-        .from("cash_movements")
-        .select("*")
-        .gte("created_at", start)
-        .lte("created_at", end)
-        .order("created_at", { ascending: false })
-        .limit(500);
-    setMovements((data as Movement[]) || []);
+      // Se trae por páginas: un tope fijo cortaba la lista en silencio en días/rangos grandes.
+      const todos: Movement[] = [];
+      for (let desde = 0; desde < 20000; desde += 1000) {
+        const { data, error } = await supabase
+          .from("cash_movements")
+          .select("*")
+          .eq("caja", cajaVista)
+          .gte("created_at", start)
+          .lte("created_at", end)
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: true })
+          .range(desde, desde + 999);
+        if (error) { console.log("Error loading movements:", error); break; }
+        todos.push(...((data as Movement[]) || []));
+        if (!data || data.length < 1000) break;
+      }
+    setMovements(todos);
 
       // Cargar IDs de órdenes editadas en el mismo rango
       const { data: editedOrders } = await supabase
@@ -466,7 +503,7 @@ export default function CajaPage() {
     } catch (err) {
       console.log("Error loading movements:", err);
     }
-  }, [dateFrom, dateTo]);
+  }, [dateFrom, dateTo, cajaVista]);
 
   const loadTodayClosure = useCallback(async () => {
     try {
@@ -474,6 +511,7 @@ export default function CajaPage() {
         .from("cash_closures")
         .select("*")
         .eq("closure_date", today)
+        .eq("caja", cajaVista)
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle();
@@ -494,7 +532,7 @@ export default function CajaPage() {
     } catch (err) {
       console.log("Error loading closure:", err);
     }
-  }, [today]);
+  }, [today, cajaVista]);
 
   const loadClosureHistory = useCallback(async () => {
     try {
@@ -515,6 +553,7 @@ export default function CajaPage() {
         .from("cash_openings")
         .select("*")
         .eq("opening_date", today)
+        .eq("caja", cajaVista)
         .maybeSingle();
       const op = (data as CashOpening | null) || null;
       setTodayOpening(op);
@@ -530,7 +569,7 @@ export default function CajaPage() {
     } catch {
       // Table may not exist yet
     }
-  }, [today]);
+  }, [today, cajaVista]);
 
   const loadCanjePuntos = useCallback(async () => {
     const { data, error } = await supabase.rpc("puntos_canjeados_rango", {
@@ -552,6 +591,7 @@ export default function CajaPage() {
       const { data } = await supabase
         .from("cash_expenses")
         .select("*")
+        .eq("caja", cajaVista)
         .gte("created_at", start)
         .lte("created_at", end)
         .order("created_at", { ascending: false });
@@ -559,7 +599,7 @@ export default function CajaPage() {
     } catch {
       // Table may not exist yet
     }
-  }, [dateFrom, dateTo]);
+  }, [dateFrom, dateTo, cajaVista]);
 
   async function openDesglose(m: Movement) {
     if (!m.reference_id) {
@@ -868,6 +908,7 @@ export default function CajaPage() {
       payment_method: mixMethodB,
       reference_id: changeMethodMovement.reference_id,
       cashier_name: changeMethodMovement.cashier_name,
+      caja: Number(changeMethodMovement.caja || 1),
       created_at: changeMethodMovement.created_at,
       payment_method_original: original,
       payment_method_changed_at: ahora,
@@ -1153,7 +1194,7 @@ export default function CajaPage() {
       await Promise.all([loadMovements(), loadTodayClosure(), loadClosureHistory(), loadOpening(), loadExpenses(), loadWeekData(), loadWeekExpenses(), loadCanjePuntos()]);
       setLoading(false);
     })();
-  }, [dateFrom, dateTo]);
+  }, [dateFrom, dateTo, cajaVista]);
 
   // ─── Computed stats ────────────────────────────────────────
   // Todos los movimientos activos del rango (para la lista visible)
@@ -1186,9 +1227,15 @@ export default function CajaPage() {
     // cuentan como venta del día, pero NO están en el cajón todavía.
     const ventasRepartidor = sum(ventas, "repartidor");
     // Cambio que la cajera dio de caja a repartidores que aún no regresan: salió del cajón.
+    // Si el cobro sigue como "repartidor", ese efectivo nunca entró a ESTE cajón (aunque ya
+    // lo haya entregado otro día o en la otra caja, donde entra como ingreso aparte con todo
+    // y cambio), así que el cambio que salió de aquí se sigue restando.
     const cambioRepartidorPendiente = ventas
-      .filter((m) => m.payment_method === "repartidor" && !m.delivery_cash_received_at)
+      .filter((m) => m.payment_method === "repartidor")
       .reduce((a, m) => a + Number(m.delivery_change_out || 0), 0);
+    // Traspasos entre cajas: mueven efectivo de un cajón a otro, no son venta ni gasto.
+    const traspasosEntrada = active.filter((m) => m.type === "traspaso_entrada").reduce((a, m) => a + Number(m.amount || 0), 0);
+    const traspasosSalida = active.filter((m) => m.type === "traspaso_salida").reduce((a, m) => a + Number(m.amount || 0), 0);
     // Repartidor que trajo hoy el efectivo de un cobro de otro día: entra al cajón de hoy, no es venta nueva.
     const entregasRepartidor = active
       .filter((m) => m.type === "entrega_repartidor")
@@ -1224,7 +1271,7 @@ export default function CajaPage() {
       .reduce((a, e) => a + Number(e.amount || 0), 0);
     // Si ya hay un corte previo, el fondo inicial del siguiente periodo es el contado del corte anterior
     const fondoInicial = todayClosure?.counted_cash != null ? Number(todayClosure.counted_cash) : (todayOpening?.initial_amount || 0);
-    const efectivoEsperado = fondoInicial + totalEfectivoIngreso - totalGastosEfectivo - cambioRepartidorPendiente;
+    const efectivoEsperado = fondoInicial + totalEfectivoIngreso - totalGastosEfectivo - cambioRepartidorPendiente + traspasosEntrada - traspasosSalida;
 
     const ticketCount = ventas.length;
     const ticketPromedio = ticketCount > 0 ? totalVentas / ticketCount : 0;
@@ -1234,7 +1281,7 @@ export default function CajaPage() {
       cxcEfectivo, cxcTarjeta, cxcTransferencia, cxcMercadoPago,
       totalVentas, totalCxc,
       totalEfectivoIngreso, totalTarjeta, totalTransferencia, totalMercadoPago, totalGeneral,
-      totalGastos, totalGastosEfectivo, totalPrestamos, fondoInicial, efectivoEsperado,
+      totalGastos, totalGastosEfectivo, totalPrestamos, fondoInicial, efectivoEsperado, traspasosEntrada, traspasosSalida,
       ticketCount, ticketPromedio,
       totalMovements: active.length,
       cancelledCount: movements.filter((m) => m.is_cancelled).length,
@@ -1245,6 +1292,7 @@ export default function CajaPage() {
   const cashiersInRange = useMemo(() => {
     const set = new Set<string>();
     for (const m of movements) {
+      if (String(m.type || "").startsWith("traspaso") || m.type === "reconteo") continue;
       if (m.cashier_name && m.cashier_name.trim()) set.add(m.cashier_name.trim());
     }
     return Array.from(set).sort();
@@ -1375,7 +1423,55 @@ export default function CajaPage() {
     return Math.ceil(reconteoDenomTotal) - Math.ceil(stats.efectivoEsperado);
   }, [reconteoDenomTotal, stats.efectivoEsperado]);
 
+  /** Traspaso de efectivo de ESTA caja a la otra. Lo avala la clave de administrador. */
+  async function guardarTraspaso() {
+    const monto = Math.round(Number(traspasoMonto) * 100) / 100;
+    if (!monto || monto <= 0) { setTraspasoError("Escribe cuánto dinero se pasa"); return; }
+    if (monto > stats.efectivoEsperado + 0.5 && !confirm(`El sistema espera $${money(stats.efectivoEsperado)} en esta caja y vas a pasar $${money(monto)}. ¿Continuar?`)) return;
+    setTraspasoGuardando(true);
+    setTraspasoError("");
+    if (!(await esClaveAdmin(traspasoPin))) {
+      setTraspasoError("Clave de administrador incorrecta");
+      setTraspasoGuardando(false);
+      return;
+    }
+    const destino = otraCaja(cajaEquipo);
+    const nota = `Traspaso Caja ${cajaEquipo} → Caja ${destino}${traspasoNota.trim() ? `: ${traspasoNota.trim()}` : ""}`;
+    // Las dos partes se guardan juntas: o entran las dos o ninguna.
+    const { error } = await supabase.from("cash_movements").insert([
+      { type: "traspaso_salida", source: "caja", amount: monto, payment_method: "efectivo", reference_id: null, cashier_name: nota, caja: cajaEquipo },
+      { type: "traspaso_entrada", source: "caja", amount: monto, payment_method: "efectivo", reference_id: null, cashier_name: nota, caja: destino },
+    ]);
+    setTraspasoGuardando(false);
+    if (error) { setTraspasoError("No se pudo guardar: " + error.message); return; }
+    logAudit({
+      action: "retiro_caja",
+      amount: monto,
+      entity_type: "cash_movement",
+      user_label: quienEsta() || undefined,
+      details: { descripcion: `${nota} por $${money(monto)} (avalado con clave de administrador)` },
+    });
+    setShowTraspaso(false);
+    setTraspasoMonto(""); setTraspasoNota(""); setTraspasoPin("");
+    alert(`Traspaso registrado: $${money(monto)} de Caja ${cajaEquipo} a Caja ${destino}.`);
+    await loadMovements();
+  }
+
+  /** Marca esta computadora como Caja 1 o Caja 2 (con clave de administrador). */
+  async function cambiarCajaDeEquipo() {
+    setCambiarCajaError("");
+    if (!(await esClaveAdmin(cambiarCajaPin))) { setCambiarCajaError("Clave de administrador incorrecta"); return; }
+    const nueva = otraCaja(cajaEquipo);
+    setCajaEquipo(nueva);
+    setCajaEquipoState(nueva);
+    setCajaVista(nueva);
+    setShowCambiarCaja(false);
+    setCambiarCajaPin("");
+    alert(`Listo: esta computadora ahora es la Caja ${nueva}. Lo que se cobre aquí entra al corte de la Caja ${nueva}.`);
+  }
+
   async function saveReconteo() {
+    if (avisoSoloConsulta()) return;
     setSaving(true);
     const now = new Date();
     const hora = now.toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit", timeZone: "America/Mexico_City" });
@@ -1388,6 +1484,7 @@ export default function CajaPage() {
       payment_method: "efectivo",
       cashier_name: reconteoNotes ? `Reconteo ${hora}: ${reconteoNotes}` : `Reconteo ${hora}`,
       reference_id: null,
+      caja: cajaEquipo,
     }]);
 
     if (error) {
@@ -1410,9 +1507,12 @@ export default function CajaPage() {
 
   // ─── Actions ───────────────────────────────────────────────
   async function saveOpening() {
+    if (avisoSoloConsulta()) return;
     setSaving(true);
     const payload: any = {
       opening_date: today,
+      caja: cajaEquipo,
+      opened_by: quienEsta(),
       initial_amount: Number(openingTotal.toFixed(2)),
       notes: openingNotes.trim() || null,
     };
@@ -1447,10 +1547,13 @@ export default function CajaPage() {
     if (!expConcept.trim()) { alert("Escribe el concepto del gasto"); return; }
     const amt = Number(expAmount);
     if (!amt || amt <= 0) { alert("Escribe un monto válido"); return; }
+    if (avisoSoloConsulta()) return;
 
     setSaving(true);
     const { error } = await supabase.from("cash_expenses").insert([{
       expense_date: today,
+      caja: cajaEquipo,
+      registered_by: quienEsta(),
       concept: expConcept.trim(),
       amount: Number(amt.toFixed(2)),
       category: expCategory,
@@ -1481,6 +1584,7 @@ export default function CajaPage() {
   }
 
   async function deleteExpense(id: string) {
+    if (avisoSoloConsulta()) return;
     if (!confirm("¿Eliminar este gasto?")) return;
     await supabase.from("cash_expenses").delete().eq("id", id);
     await loadExpenses();
@@ -1499,6 +1603,7 @@ export default function CajaPage() {
   }
 
   async function saveClosureInner() {
+    if (avisoSoloConsulta()) return;
     const counted = Number(countedCash || 0);
     if (countedCash === "" || isNaN(counted) || counted < 0) {
       alert("Captura un efectivo contado válido");
@@ -1523,7 +1628,8 @@ export default function CajaPage() {
       .lte("created_at", todayEnd);
 
     // Solo bloquear por tickets YA preparados (terminado) o de mostrador
-    const blocking = (uncollected || []).filter((o: any) =>
+    // Estos candados son de la caja principal: la Caja 2 no responde por los tickets de mostrador.
+    const blocking = cajaEquipo !== 1 ? [] : (uncollected || []).filter((o: any) =>
       o.status === "terminado" || o.source === "mostrador"
     );
 
@@ -1549,7 +1655,7 @@ export default function CajaPage() {
       .gte("created_at", todayStart)
       .lte("created_at", todayEnd);
 
-    const pendientesEntrega = (sinEntregar || []).filter(
+    const pendientesEntrega = cajaEquipo !== 1 ? [] : (sinEntregar || []).filter(
       (o: any) => o.status !== "entregado" && o.status !== "cancelado"
     );
 
@@ -1577,6 +1683,7 @@ export default function CajaPage() {
 
     const payload: any = {
       closure_date: today,
+      caja: cajaEquipo,
       expected_cash: Math.ceil(stats.efectivoEsperado),
       counted_cash: Math.ceil(counted),
       difference: difference,
@@ -1624,6 +1731,7 @@ export default function CajaPage() {
     const jsPDF = await loadJsPDF();
     const supabaseRef = supabase;
     const cl = closure || todayClosure;
+    const cajaRep = Number(cl?.caja || cajaVista);
     // Si no hay cierre, usar stats en vivo
     const useLive = !cl;
     const closureDate = cl?.closure_date || today;
@@ -1661,8 +1769,8 @@ export default function CajaPage() {
     const [movRes, expRes, creditRes, cxcNotesRes, cxcPaysRes, cancelledOrdersRes,
            dayOrdersRes, editedOrdersRes, cxcBalanceRes,
            yMovRes, mMovRes, aMovRes, tomorrowOrdersRes, dailySummariesRes] = await Promise.all([
-      supabaseRef.from("cash_movements").select("*").gte("created_at", dayStart).lte("created_at", dayEnd).order("created_at", { ascending: true }),
-      supabaseRef.from("cash_expenses").select("*").gte("created_at", dayStart).lte("created_at", dayEnd).order("created_at", { ascending: true }),
+      supabaseRef.from("cash_movements").select("*").eq("caja", cajaRep).gte("created_at", dayStart).lte("created_at", dayEnd).order("created_at", { ascending: true }).limit(5000),
+      supabaseRef.from("cash_expenses").select("*").eq("caja", cajaRep).gte("created_at", dayStart).lte("created_at", dayEnd).order("created_at", { ascending: true }),
       supabaseRef.from("orders").select("id, customer_name, created_at, payment_method").eq("payment_method", "credito").gte("created_at", dayStart).lte("created_at", dayEnd),
       supabaseRef.from("cxc_notes").select("id, customer_name, total_amount, note_number, created_at").gte("created_at", dayStart).lte("created_at", dayEnd).order("created_at", { ascending: true }),
       supabaseRef.from("cxc_payments").select("id, customer_name, amount, payment_method, created_at").gte("created_at", dayStart).lte("created_at", dayEnd).order("created_at", { ascending: true }),
@@ -1809,7 +1917,7 @@ export default function CajaPage() {
     doc.text("SERGIO'S CARNICERIA", W / 2, y, { align: "center" });
     y += 8;
     doc.setFontSize(14);
-    doc.text("REPORTE DE CIERRE DE CAJA", W / 2, y, { align: "center" });
+    doc.text(`REPORTE DE CIERRE DE CAJA ${cajaRep}`, W / 2, y, { align: "center" });
     y += 8;
     doc.setDrawColor(123, 34, 24);
     doc.setLineWidth(0.8);
@@ -1901,7 +2009,7 @@ export default function CajaPage() {
       doc.text("Con repartidores (efectivo pendiente)", marginL + 2, y);
       doc.text(`$${money(ventasRep)}`, marginR - 2, y, { align: "right" });
     }
-    const cambioRepPend = active.filter((m: any) => m.type === "venta" && m.payment_method === "repartidor" && !m.delivery_cash_received_at).reduce((a: number, m: any) => a + Number(m.delivery_change_out || 0), 0);
+    const cambioRepPend = active.filter((m: any) => m.type === "venta" && m.payment_method === "repartidor").reduce((a: number, m: any) => a + Number(m.delivery_change_out || 0), 0);
     if (cambioRepPend > 0) {
       y += 5;
       doc.text("Cambio que se llevaron repartidores (sale del cajón)", marginL + 2, y);
@@ -2421,6 +2529,86 @@ export default function CajaPage() {
           </div>
         </div>
 
+        {/* Caja 1 / Caja 2 */}
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 14, padding: 12, borderRadius: 16, background: "rgba(255,255,255,0.8)", border: `1px solid ${C.border}` }}>
+          {([1, 2] as NumCaja[]).map((n) => (
+            <button
+              key={n}
+              onClick={() => {
+                if (n === cajaVista) return;
+                // Al cambiar de caja no se arrastra nada de lo capturado para la otra
+                setCountedCash(""); setClosureNotes(""); setClosureDenoms({});
+                setDenomDrafts({}); setOpeningNotes("");
+                setCajaVista(n);
+              }}
+              style={{ padding: "12px 20px", borderRadius: 14, border: cajaVista === n ? "none" : `1px solid ${C.border}`, background: cajaVista === n ? (n === 2 ? "#1f5c3b" : C.primary) : "white", color: cajaVista === n ? "white" : C.text, fontWeight: 800, fontSize: 16, cursor: "pointer" }}
+            >
+              Caja {n}{cajaEquipo === n ? " · esta computadora" : ""}
+            </button>
+          ))}
+          <div style={{ flex: 1 }} />
+          {!soloConsulta && (
+            <button onClick={() => { setTraspasoError(""); setShowTraspaso(true); }} style={btnSec}>💵 Traspaso a Caja {otraCaja(cajaEquipo)}</button>
+          )}
+          <button onClick={() => { setCambiarCajaError(""); setCambiarCajaPin(""); setShowCambiarCaja(true); }} style={{ ...btnSec, fontSize: 12 }}>⚙️ Cambiar caja de este equipo</button>
+        </div>
+        {soloConsulta && (
+          <div style={{ marginBottom: 14, padding: 12, borderRadius: 14, background: "#fff4d6", border: "1px solid #e0b84a", color: "#6b4b00", fontWeight: 700 }}>
+            Estás viendo la Caja {cajaVista} solo para consultar. Esta computadora es la Caja {cajaEquipo}: los gastos, la apertura y el corte se registran en su propia pestaña.
+          </div>
+        )}
+
+        {!soloConsulta && cajaEquipo === 2 && !loading && !todayOpening && !todayClosure && dateFrom === today && (
+          <div style={{ marginBottom: 14, padding: 12, borderRadius: 14, background: "#e8f3ec", border: "1px solid #9cc9ae", color: "#1f5c3b", fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+            <span>La Caja 2 no tiene apertura hoy. Registra con cuánto dinero empieza (su fondo para dar cambio).</span>
+            <button onClick={() => setTab("apertura")} style={btnPri}>Abrir Caja 2</button>
+          </div>
+        )}
+
+        {showTraspaso && (
+          <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }} onClick={() => setShowTraspaso(false)}>
+            <div onClick={(e) => e.stopPropagation()} style={{ background: "white", borderRadius: 20, padding: 22, width: "100%", maxWidth: 420, display: "grid", gap: 12 }}>
+              <h2 style={{ margin: 0, color: C.text, fontSize: 20 }}>Traspaso de Caja {cajaEquipo} a Caja {otraCaja(cajaEquipo)}</h2>
+              <div style={{ color: C.muted, fontSize: 13 }}>Sale efectivo de este cajón y entra al otro. No cuenta como venta ni como gasto.</div>
+              <div>
+                <div style={fieldLabel}>Monto en efectivo</div>
+                <input type="number" inputMode="decimal" value={traspasoMonto} onChange={(e) => setTraspasoMonto(e.target.value)} placeholder="0" style={inputSt} autoFocus />
+              </div>
+              <div>
+                <div style={fieldLabel}>Nota (opcional)</div>
+                <input value={traspasoNota} onChange={(e) => setTraspasoNota(e.target.value)} placeholder="Ej. cambio para repartidores" style={inputSt} />
+              </div>
+              <div>
+                <div style={fieldLabel}>Clave de administrador</div>
+                <input type="password" inputMode="numeric" value={traspasoPin} onChange={(e) => setTraspasoPin(e.target.value)} onKeyDown={(e) => e.key === "Enter" && guardarTraspaso()} placeholder="••••" style={inputSt} />
+              </div>
+              {traspasoError && <div style={{ color: C.danger, fontWeight: 700, fontSize: 14 }}>{traspasoError}</div>}
+              <div style={{ display: "flex", gap: 10 }}>
+                <button onClick={() => setShowTraspaso(false)} style={{ ...btnSec, flex: 1 }}>Cancelar</button>
+                <button onClick={guardarTraspaso} disabled={traspasoGuardando} style={{ ...btnPri, flex: 1 }}>{traspasoGuardando ? "Guardando..." : "Registrar traspaso"}</button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {showCambiarCaja && (
+          <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }} onClick={() => setShowCambiarCaja(false)}>
+            <div onClick={(e) => e.stopPropagation()} style={{ background: "white", borderRadius: 20, padding: 22, width: "100%", maxWidth: 420, display: "grid", gap: 12 }}>
+              <h2 style={{ margin: 0, color: C.text, fontSize: 20 }}>Esta computadora es la Caja {cajaEquipo}</h2>
+              <div style={{ color: C.muted, fontSize: 14 }}>Si la cambias a Caja {otraCaja(cajaEquipo)}, todo lo que se cobre y registre aquí entrará al corte de la Caja {otraCaja(cajaEquipo)}.</div>
+              <div>
+                <div style={fieldLabel}>Clave de administrador</div>
+                <input type="password" inputMode="numeric" value={cambiarCajaPin} onChange={(e) => setCambiarCajaPin(e.target.value)} onKeyDown={(e) => e.key === "Enter" && cambiarCajaDeEquipo()} placeholder="••••" style={inputSt} autoFocus />
+              </div>
+              {cambiarCajaError && <div style={{ color: C.danger, fontWeight: 700, fontSize: 14 }}>{cambiarCajaError}</div>}
+              <div style={{ display: "flex", gap: 10 }}>
+                <button onClick={() => setShowCambiarCaja(false)} style={{ ...btnSec, flex: 1 }}>Cancelar</button>
+                <button onClick={cambiarCajaDeEquipo} style={{ ...btnPri, flex: 1 }}>Cambiar a Caja {otraCaja(cajaEquipo)}</button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Tabs */}
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 16 }}>
           {TABS.map((t) => (
@@ -2692,6 +2880,7 @@ export default function CajaPage() {
                               {reprintingId === m.id ? "Imprimiendo..." : "Reimprimir"}
                             </button>
                           )}
+                          {!soloConsulta && !String(m.type || "").startsWith("traspaso") && (<>
                           <button
                             onClick={() => {
                               setChangeMethodMovement(m);
@@ -2711,6 +2900,7 @@ export default function CajaPage() {
                           <button onClick={() => { setCancelMovement(m); setCancelCode(""); setCancelReason(""); setCancelError(""); setDevolucionMode(false); setCambioFolio(""); }} style={cancelBtnSt}>
                             Cancelar
                           </button>
+                          </>)}
                         </div>
                         {m.payment_method_changed_at && m.payment_method_original && (
                           <div style={{
@@ -3002,6 +3192,8 @@ export default function CajaPage() {
               <SummaryRow label="Fondo inicial" value={`$${money(stats.fondoInicial)}`} />
               <SummaryRow label="(+) Ingresos efectivo" value={`$${money(stats.totalEfectivoIngreso)}`} />
               <SummaryRow label="(-) Gastos del día" value={`-$${money(stats.totalGastos)}`} color={C.danger} />
+              {stats.traspasosEntrada > 0 && <SummaryRow label="(+) Traspasos recibidos de la otra caja" value={`$${money(stats.traspasosEntrada)}`} />}
+              {stats.traspasosSalida > 0 && <SummaryRow label="(-) Traspasos enviados a la otra caja" value={`-$${money(stats.traspasosSalida)}`} color={C.danger} />}
               <div style={{ borderTop: `2px solid ${C.border}`, paddingTop: 10 }}>
                 <SummaryRow label="= Efectivo esperado" value={`$${money(stats.efectivoEsperado)}`} bold />
               </div>
@@ -3113,6 +3305,8 @@ export default function CajaPage() {
               <SummaryRow label="Fondo inicial" value={`$${money(stats.fondoInicial)}`} />
               <SummaryRow label="(+) Ingresos efectivo" value={`$${money(stats.totalEfectivoIngreso)}`} />
               <SummaryRow label="(-) Gastos del día" value={`-$${money(stats.totalGastos)}`} color={C.danger} />
+              {stats.traspasosEntrada > 0 && <SummaryRow label="(+) Traspasos recibidos de la otra caja" value={`$${money(stats.traspasosEntrada)}`} />}
+              {stats.traspasosSalida > 0 && <SummaryRow label="(-) Traspasos enviados a la otra caja" value={`-$${money(stats.traspasosSalida)}`} color={C.danger} />}
               <div style={{ borderTop: `2px solid ${C.border}`, paddingTop: 10 }}>
                 <SummaryRow label="= Efectivo esperado" value={`$${money(stats.efectivoEsperado)}`} bold />
               </div>
@@ -3308,7 +3502,7 @@ export default function CajaPage() {
                     <div key={cl.id} style={movCard}>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, marginBottom: 10 }}>
                         <div>
-                          <div style={{ fontWeight: 800, color: C.text, fontSize: 18 }}>{fmtDate(cl.closure_date)}</div>
+                          <div style={{ fontWeight: 800, color: C.text, fontSize: 18 }}>{fmtDate(cl.closure_date)} · Caja {Number(cl.caja || 1)}</div>
                           <div style={{ color: C.muted, fontSize: 13 }}>Registrado: {fmtDateTime(cl.created_at)}</div>
                         </div>
                         <div style={{ ...amtBadge, background: dc }}>{d >= 0 ? "+" : ""}${money(d)}</div>
