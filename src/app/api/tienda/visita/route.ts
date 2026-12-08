@@ -20,16 +20,17 @@ export async function POST(request: Request) {
     const ETAPAS = ["bolsa", "carrito", "registro", "sesion", "pedido"];
     const etapa = ETAPAS.includes(String(body?.e || "")) ? String(body.e) : "";
     const marca: Record<string, boolean> = etapa ? { [`e_${etapa}`]: true } : {};
+    const origen = String(body?.o || "").toLowerCase().replace(/[^a-z0-9_]/g, "").slice(0, 40);
     const dia = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City" }).format(new Date());
 
     const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
-    const { data: previa } = await supabase.from("tienda_visitas").select("id, veces, con_sesion").eq("visitante", visitante).eq("dia", dia).maybeSingle();
+    const { data: previa } = await supabase.from("tienda_visitas").select("id, veces, con_sesion, origen").eq("visitante", visitante).eq("dia", dia).maybeSingle();
     if (previa) {
-      await supabase.from("tienda_visitas").update({ veces: Number(previa.veces || 1) + (etapa ? 0 : 1), con_sesion: previa.con_sesion || conSesion, ...marca, updated_at: new Date().toISOString() }).eq("id", previa.id);
+      await supabase.from("tienda_visitas").update({ veces: Number(previa.veces || 1) + (etapa ? 0 : 1), con_sesion: previa.con_sesion || conSesion, ...marca, ...(origen && !previa.origen ? { origen } : {}), updated_at: new Date().toISOString() }).eq("id", previa.id);
     } else {
-      await supabase.from("tienda_visitas").insert({ visitante, dia, con_sesion: conSesion, ...marca });
+      await supabase.from("tienda_visitas").insert({ visitante, dia, con_sesion: conSesion, ...marca, ...(origen ? { origen } : {}) });
     }
     return NextResponse.json({ ok: true });
   } catch {

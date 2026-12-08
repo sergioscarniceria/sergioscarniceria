@@ -418,6 +418,26 @@ export default function PedirPage() {
     contarVisita();
   }
 
+  // De dónde llega la visita (anuncio de Instagram/Facebook, WhatsApp, Google o directo). Sin datos personales.
+  function origenVisita(): string {
+    try {
+      const q = new URLSearchParams(window.location.search);
+      const utm = (q.get("utm_source") || "").toLowerCase();
+      const ref = (document.referrer || "").toLowerCase();
+      const ua = (navigator.userAgent || "").toLowerCase();
+      if (q.get("tel") && q.get("pin")) return "liga_personal";
+      if (utm) return `utm_${utm}`.slice(0, 40);
+      if (q.get("fbclid") || /instagram/.test(ref) || /instagram/.test(ua)) return /facebook|fb\./.test(ref) && !/instagram/.test(ua) ? "facebook" : "instagram";
+      if (/facebook|fb\.|fban|fbav/.test(ref + ua)) return "facebook";
+      if (/whatsapp|wa\.me/.test(ref + ua)) return "whatsapp";
+      if (/google\./.test(ref)) return "google";
+      if (ref && !ref.includes(window.location.host)) return "otro_sitio";
+      return "directo";
+    } catch {
+      return "";
+    }
+  }
+
   // Contador de visitas: un identificador al azar por navegador, sin datos personales.
   async function contarVisita() {
     try {
@@ -427,7 +447,7 @@ export default function PedirPage() {
         localStorage.setItem("sergios_visitante", v);
       }
       const { data } = await supabase.auth.getUser();
-      fetch("/api/tienda/visita", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ v, s: Boolean(data?.user) }), keepalive: true }).catch(() => {});
+      fetch("/api/tienda/visita", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ v, s: Boolean(data?.user), o: origenVisita() }), keepalive: true }).catch(() => {});
     } catch {
       /* si el navegador bloquea el almacenamiento, no se cuenta */
     }
