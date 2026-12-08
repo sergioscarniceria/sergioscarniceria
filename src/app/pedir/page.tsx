@@ -355,7 +355,7 @@ export default function PedirPage() {
   const [direccionGuardada, setDireccionGuardada] = useState("");
   const [pedidosApp, setPedidosApp] = useState<OrderRow[]>([]);
 
-  const [vista, setVista] = useState<"inicio" | "carrito" | "pedidos" | "cuenta" | "recetas" | "listo">("inicio");
+  const [vista, setVista] = useState<"inicio" | "carrito" | "pedidos" | "cuenta" | "recetas" | "promos" | "listo">("inicio");
   const [categoria, setCategoria] = useState<string | null>(null);
   const [busqueda, setBusqueda] = useState("");
   const [detalle, setDetalle] = useState<Product | null>(null);
@@ -959,6 +959,8 @@ export default function PedirPage() {
           <div style={{ padding: 40, textAlign: "center", color: C.muted }}>Cargando la carnicería…</div>
         ) : vista === "listo" && ultimo ? (
           <Listo ultimo={ultimo} zona={zona} onSeguir={() => setVista("inicio")} onPedidos={() => setVista("cuenta")} />
+        ) : vista === "promos" ? (
+          <Promos onIr={(a) => { setVista(a === "cuenta" ? "cuenta" : "inicio"); window.scrollTo(0, 0); }} />
         ) : vista === "recetas" ? (
           <Recetas
             buscar={(m) => products.find((p) => p.name.toLowerCase().includes(m.toLowerCase()))}
@@ -1145,14 +1147,15 @@ export default function PedirPage() {
                   </button>
                 )
               )}
-              <nav style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", textAlign: "center" }}>
+              <nav style={{ display: "grid", gridTemplateColumns: "repeat(5, minmax(0, 1fr))", textAlign: "center" }}>
                 {([
                   ["inicio", "Inicio"],
                   ["buscar", "Buscar"],
+                  ["promos", "Promos"],
                   ["recetas", "Recetas"],
                   ["cuenta", "Mi cuenta"],
                 ] as const).map(([id, label]) => {
-                  const activo = (id === "inicio" && vista === "inicio") || (id === "recetas" && vista === "recetas") || (id === "cuenta" && (vista === "cuenta" || vista === "pedidos"));
+                  const activo = (id === "inicio" && vista === "inicio") || (id === "recetas" && vista === "recetas") || (id === "promos" && vista === "promos") || (id === "cuenta" && (vista === "cuenta" || vista === "pedidos"));
                   return (
                     <button
                       key={id}
@@ -2383,6 +2386,58 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
 }
 
 // ───────────────────────── Recetas ─────────────────────────
+
+// Promociones: tarjetas que se cargan de la base (tabla tienda_promos), con "Más información".
+type PromoRow = { id: number; etiqueta: string | null; titulo: string; resumen: string | null; detalle: string | null; imagen_url: string | null; boton_texto: string | null; boton_ir: string | null };
+function Promos({ onIr }: { onIr: (a: string) => void }) {
+  const supabase = getSupabaseClient();
+  const [promos, setPromos] = useState<PromoRow[] | null>(null);
+  const [abierta, setAbierta] = useState<number | null>(null);
+  useEffect(() => {
+    (async () => {
+      const { data } = await supabase.from("tienda_promos").select("id, etiqueta, titulo, resumen, detalle, imagen_url, boton_texto, boton_ir").eq("activo", true).order("orden", { ascending: true }).limit(30);
+      setPromos((data as PromoRow[]) || []);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return (
+    <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 14 }}>
+      <h1 style={{ margin: 0, fontSize: 24, fontWeight: 800 }}>Promociones</h1>
+      {promos === null && <div style={{ padding: 30, textAlign: "center", color: C.muted }}>Cargando promociones…</div>}
+      {promos !== null && promos.length === 0 && <div style={{ padding: 30, textAlign: "center", color: C.muted }}>Por ahora no hay promociones. Vuelve pronto.</div>}
+      {(promos || []).map((pr) => {
+        const ver = abierta === pr.id;
+        return (
+          <div key={pr.id} style={{ background: C.card, borderRadius: 18, border: `1px solid ${C.line}`, overflow: "hidden", display: "flex", flexDirection: "column" }}>
+            {pr.imagen_url ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={pr.imagen_url} alt={pr.titulo} loading="lazy" style={{ width: "100%", height: "auto", display: "block" }} />
+            ) : (
+              <div style={{ background: C.primary, color: "#fff", padding: "18px 16px" }}>
+                {pr.etiqueta && <div style={{ fontSize: 12, letterSpacing: "0.08em", textTransform: "uppercase", opacity: 0.85, fontWeight: 700 }}>{pr.etiqueta}</div>}
+                <div style={{ fontSize: 22, fontWeight: 800, lineHeight: 1.2 }}>{pr.titulo}</div>
+              </div>
+            )}
+            <div style={{ padding: 14, display: "flex", flexDirection: "column", gap: 10 }}>
+              {pr.imagen_url && <div style={{ fontSize: 18, fontWeight: 800 }}>{pr.titulo}</div>}
+              {pr.resumen && <div style={{ fontSize: 15, lineHeight: 1.5 }}>{pr.resumen}</div>}
+              {ver && pr.detalle && <div style={{ fontSize: 14, lineHeight: 1.6, color: C.text, whiteSpace: "pre-line", background: C.soft, borderRadius: 12, padding: 12 }}>{pr.detalle}</div>}
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {pr.detalle && (
+                  <button onClick={() => setAbierta(ver ? null : pr.id)} style={{ minHeight: 46, padding: "0 18px", borderRadius: 23, border: `1px solid ${C.primary}`, background: "#fff", color: C.primary, fontWeight: 800, cursor: "pointer" }}>{ver ? "Ocultar" : "Más información"}</button>
+                )}
+                {pr.boton_texto && (
+                  <button onClick={() => onIr(pr.boton_ir || "inicio")} style={{ minHeight: 46, padding: "0 18px", borderRadius: 23, border: 0, background: C.primary, color: "#fff", fontWeight: 800, cursor: "pointer" }}>{pr.boton_texto}</button>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 function Recetas({ buscar, precio, onAgregar }: { buscar: (match: string) => Product | undefined; precio: (p: Product) => number; onAgregar: (lineas: { name: string; q: number }[]) => void }) {
   const [abierta, setAbierta] = useState<string | null>(null);
