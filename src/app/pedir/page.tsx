@@ -1997,6 +1997,54 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
   const [verAbonos, setVerAbonos] = useState(false);
   const [verPedidos, setVerPedidos] = useState(false);
   const [abrioPedidosSolo, setAbrioPedidosSolo] = useState(false);
+  // Saldo a favor (monedero). Solo se muestra si el servidor dice que este cliente ya lo tiene activo.
+  const [saldo, setSaldo] = useState<{ saldo: number; movimientos: { id: string; tipo: string; monto: number; nota: string | null; created_at: string }[]; tiene_pin: boolean; bono_pct: number; bono_minimo: number; puntos_por_100: number } | null>(null);
+  const [verSaldoMovs, setVerSaldoMovs] = useState(false);
+  const [verPin, setVerPin] = useState(false);
+  const [pin1, setPin1] = useState("");
+  const [pin2, setPin2] = useState("");
+  const [msgPin, setMsgPin] = useState<{ ok: boolean; t: string } | null>(null);
+  const [guardandoPin, setGuardandoPin] = useState(false);
+  async function llamarSaldo(extra: Record<string, unknown>) {
+    const { data } = await supabase.auth.getSession();
+    const token = data?.session?.access_token;
+    if (!token) return null;
+    const res = await fetch("/api/tienda/saldo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ access_token: token, ...extra }) });
+    const r = await res.json().catch(() => ({}));
+    return { ok: res.ok, r };
+  }
+  useEffect(() => {
+    if (!customerId) { setSaldo(null); return; }
+    (async () => {
+      try {
+        const x = await llamarSaldo({});
+        if (x?.ok && x.r?.visible) setSaldo({ saldo: Number(x.r.saldo || 0), movimientos: x.r.movimientos || [], tiene_pin: Boolean(x.r.tiene_pin), bono_pct: Number(x.r.bono_pct || 0), bono_minimo: Number(x.r.bono_minimo || 0), puntos_por_100: Number(x.r.puntos_por_100 || 0) });
+      } catch {
+        /* sin saldo visible */
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customerId]);
+  async function guardarPin() {
+    setMsgPin(null);
+    if (!/^\d{4}$/.test(pin1)) return setMsgPin({ ok: false, t: "El PIN debe tener 4 números." });
+    if (pin1 !== pin2) return setMsgPin({ ok: false, t: "Los dos PIN no son iguales." });
+    setGuardandoPin(true);
+    try {
+      const x = await llamarSaldo({ accion: "pin", pin: pin1 });
+      if (!x) setMsgPin({ ok: false, t: "Tu sesión expiró. Vuelve a entrar." });
+      else if (!x.ok) setMsgPin({ ok: false, t: x.r?.error || "No se pudo guardar." });
+      else {
+        setMsgPin({ ok: true, t: "Listo, tu PIN para pagos quedó guardado ✅" });
+        setPin1("");
+        setPin2("");
+        setSaldo((s0) => (s0 ? { ...s0, tiene_pin: true } : s0));
+      }
+    } catch {
+      setMsgPin({ ok: false, t: "Error de conexión. Intenta de nuevo." });
+    }
+    setGuardandoPin(false);
+  }
   // null = todavía no se sabe; false = aún no crea su contraseña
   const [tieneClave, setTieneClave] = useState<boolean | null>(null);
   const [claveDespues, setClaveDespues] = useState(false);
@@ -2191,6 +2239,29 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
         </button>
       )}
 
+      {/* Saldo a favor */}
+      {saldo && (
+        <div style={{ ...tarjeta, background: C.greenSoft, borderColor: "transparent" }}>
+          <div style={{ fontSize: 13, color: "#1f5c3b", fontWeight: 700 }}>Mi saldo a favor</div>
+          <div style={{ fontSize: 34, fontWeight: 900, color: "#1f5c3b", lineHeight: 1 }}>{dinero(Math.round(saldo.saldo * 100) / 100)}</div>
+          <div style={{ fontSize: 13, color: "#1f5c3b", lineHeight: 1.5 }}>
+            Recarga en caja y paga con tu tarjeta de cliente.{saldo.bono_pct > 0 ? ` Recargando ${dinero(saldo.bono_minimo)} o más te regalamos ${saldo.bono_pct}% extra.` : ""}{saldo.puntos_por_100 > 0 ? ` Pagando con saldo ganas ${saldo.puntos_por_100} puntos por cada $100.` : ""}
+          </div>
+          {!saldo.tiene_pin && <div style={{ fontSize: 13, fontWeight: 700, color: C.amberText }}>Para pagar con saldo crea tu PIN de 4 números, más abajo.</div>}
+          {saldo.movimientos.length > 0 && (
+            <>
+              <button onClick={() => setVerSaldoMovs(!verSaldoMovs)} style={{ border: 0, background: "none", padding: 0, textAlign: "left", cursor: "pointer", color: "#1f5c3b", fontWeight: 800, fontSize: 14 }}>{verSaldoMovs ? "Ocultar movimientos ▲" : `Ver movimientos (${saldo.movimientos.length}) ▼`}</button>
+              {verSaldoMovs && saldo.movimientos.map((m) => (
+                <div key={m.id} style={{ display: "flex", justifyContent: "space-between", gap: 10, borderTop: "1px solid rgba(31,92,59,0.18)", paddingTop: 8, fontSize: 14 }}>
+                  <span>{fechaCorta(m.created_at)} · {m.tipo === "recarga" ? "Recarga" : m.tipo === "bono" ? "Regalo por recarga" : m.tipo === "pago" ? "Pago con saldo" : m.tipo === "devolucion_pago" ? "Devolución a tu saldo" : "Ajuste"}</span>
+                  <b style={{ color: Number(m.monto) >= 0 ? "#1f5c3b" : C.text, whiteSpace: "nowrap" }}>{Number(m.monto) >= 0 ? "+" : "−"}{dinero(Math.abs(Math.round(Number(m.monto) * 100) / 100))}</b>
+                </div>
+              ))}
+            </>
+          )}
+        </div>
+      )}
+
       {/* Resumen */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10 }}>
         <div style={{ ...tarjeta, gap: 2 }}>
@@ -2379,6 +2450,22 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
           </>
         )}
       </div>
+      {saldo && (
+        <div style={tarjeta}>
+          <button onClick={() => setVerPin(!verPin)} style={{ border: 0, background: "none", padding: 0, textAlign: "left", cursor: "pointer", color: C.text, fontWeight: 800, fontSize: 15, display: "flex", justifyContent: "space-between" }}>
+            <span>🔢 {saldo.tiene_pin ? "Cambiar mi PIN de pagos" : "Crear mi PIN de pagos"}</span><span style={{ color: C.muted }}>{verPin ? "▲" : "▼"}</span>
+          </button>
+          {verPin && (
+            <>
+              <div style={{ fontSize: 13, color: C.muted }}>Son 4 números que solo tú sabes. Te los pediremos en tu celular cada vez que pagues con tu saldo.</div>
+              <input type="password" inputMode="numeric" maxLength={4} value={pin1} onChange={(e) => setPin1(e.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="PIN de 4 números" autoComplete="off" style={inputStyle} />
+              <input type="password" inputMode="numeric" maxLength={4} value={pin2} onChange={(e) => setPin2(e.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="Repítelo" autoComplete="off" style={inputStyle} />
+              {msgPin && <div style={{ ...errorStyle, ...(msgPin.ok ? { background: C.greenSoft, color: "#1f5c3b" } : {}) }}>{msgPin.t}</div>}
+              <button onClick={guardarPin} disabled={guardandoPin} style={{ minHeight: 48, borderRadius: 24, border: 0, background: C.primary, color: "#fff", fontWeight: 800, cursor: "pointer", opacity: guardandoPin ? 0.6 : 1 }}>{guardandoPin ? "Guardando…" : "Guardar mi PIN"}</button>
+            </>
+          )}
+        </div>
+      )}
       <a href={`tel:+52${TEL_CARNICERIA}`} style={{ textAlign: "center", color: C.primary, fontWeight: 700, padding: 6 }}>¿Dudas con tu cuenta? Llámanos · 441 118 5767</a>
       <button onClick={onSalir} style={{ minHeight: 44, border: 0, background: "none", color: C.muted, fontWeight: 700, cursor: "pointer" }}>Cerrar sesión</button>
     </div>

@@ -1,0 +1,70 @@
+import { NextResponse } from "next/server";
+import { createClient } from "@supabase/supabase-js";
+import { randomBytes, scryptSync } from "crypto";
+
+/**
+ * POST /api/tienda/saldo
+ * Saldo a favor del cliente (monedero). Todo pasa por el servidor: las tablas saldo_*
+ * no son legibles desde el navegador.
+ *
+ *  { access_token }                      → saldo, últimos movimientos y si ya tiene PIN de pagos
+ *  { access_token, accion: "pin", pin }  → crea o cambia el PIN de 4 dígitos para pagar con saldo
+ *
+ * Mientras saldo_config.activo sea false, solo lo ven los clientes de prueba.
+ */
+export async function POST(request: Request) {
+  try {
+    const body = await request.json().catch(() => ({}));
+    const accessToken = String(body?.access_token || "");
+    if (!accessToken) return NextResponse.json({ error: "Faltan datos" }, { status: 400 });
+
+    const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+
+    const { data: userData, error: userErr } = await sb.auth.getUser(accessToken);
+    if (userErr || !userData?.user?.id) return NextResponse.json({ error: "Sesión inválida" }, { status: 401 });
+
+    const { data: profile } = await sb.from("customer_profiles").select("customer_id").eq("id", userData.user.id).maybeSingle();
+    const customerId = profile?.customer_id as string | undefined;
+    if (!customerId) return NextResponse.json({ error: "Perfil no encontrado" }, { status: 404 });
+
+    const { data: cfg } = await sb.from("saldo_config").select("activo, bono_pct, bono_minimo, puntos_por_100_con_saldo, clientes_prueba").eq("id", 1).maybeSingle();
+    const prueba: string[] = (cfg?.clientes_prueba as string[]) || [];
+    const visible = Boolean(cfg?.activo) || prueba.includes(customerId);
+    if (!visible) return NextResponse.json({ success: true, visible: false });
+
+    if (body?.accion === "pin") {
+      const pin = String(body?.pin || "");
+      if (!/^\d{4}$/.test(pin)) return NextResponse.json({ error: "El PIN debe tener 4 números." }, { status: 400 });
+      if (/^(\d)\1{3}$/.test(pin) || pin === "1234" || pin === "4321") {
+        return NextResponse.json({ error: "Ese PIN es muy fácil de adivinar. Elige otro." }, { status: 400 });
+      }
+      const salt = randomBytes(16).toString("hex");
+      const hash = scryptSync(pin, salt, 32).toString("hex");
+      const { error } = await sb.from("saldo_pines").upsert({ customer_id: customerId, pin_hash: `scrypt$${salt}$${hash}`, intentos: 0, bloqueado_hasta: null, updated_at: new Date().toISOString() });
+      if (error) return NextResponse.json({ error: "No se pudo guardar el PIN." }, { status: 500 });
+      return NextResponse.json({ success: true, visible: true, tiene_pin: true });
+    }
+
+    const [{ data: movs }, { data: pinRow }] = await Promise.all([
+      sb.from("saldo_movimientos").select("id, tipo, monto, nota, created_at").eq("customer_id", customerId).eq("cancelado", false).order("created_at", { ascending: false }).limit(1000),
+      sb.from("saldo_pines").select("customer_id").eq("customer_id", customerId).maybeSingle(),
+    ]);
+    const lista = (movs as { id: string; tipo: string; monto: number; nota: string | null; created_at: string }[]) || [];
+    const saldo = Math.round(lista.reduce((a, m) => a + Number(m.monto || 0), 0) * 100) / 100;
+
+    return NextResponse.json({
+      success: true,
+      visible: true,
+      saldo,
+      movimientos: lista.slice(0, 30),
+      tiene_pin: Boolean(pinRow),
+      bono_pct: Number(cfg?.bono_pct || 0),
+      bono_minimo: Number(cfg?.bono_minimo || 0),
+      puntos_por_100: Number(cfg?.puntos_por_100_con_saldo || 0),
+    });
+  } catch {
+    return NextResponse.json({ error: "Error interno" }, { status: 500 });
+  }
+}
