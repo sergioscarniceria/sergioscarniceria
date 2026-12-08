@@ -630,7 +630,8 @@ export default function PedirPage() {
   const ultimoPedido = pedidosApp[0];
   const lealtad = lealtadDe(pedidosApp);
   const pedidosParaLealtad = lealtad.n;
-  const tocaRegalo = !esMayoreo && (!userId || pedidosParaLealtad === 0 || lealtad.toca);
+  // El regalo de pastor es solo en el primer pedido; la lealtad se lleva con puntos.
+  const tocaRegalo = !esMayoreo && (!userId || pedidosParaLealtad === 0);
 
   // ── carrito
   function agregar(nombreP: string, qty: number, prep?: string) {
@@ -734,7 +735,7 @@ export default function PedirPage() {
     // Mayoreo ya tiene su descuento: no lleva regalo de pastor.
     const { data: tipoRow } = await supabase.from("customers").select("customer_type").eq("id", cid).maybeSingle();
     const esMay = tipoRow?.customer_type === "mayoreo";
-    const regalo = !esMay && (n === 0 || lealtadAhora.toca) && totalCarrito >= MINIMO_REGALO;
+    const regalo = !esMay && n === 0 && totalCarrito >= MINIMO_REGALO;
     const regaloProd = prod(REGALO.producto);
 
     const pagoLabel = PAGOS.find((x) => x.id === pago)!.label;
@@ -1270,18 +1271,6 @@ function Inicio(props: InicioProps) {
         </div>
       )}
 
-      {logged && pedidosParaLealtad > 0 && (
-        <div style={{ background: C.primarySoft, borderRadius: 16, padding: "14px 16px", display: "flex", flexDirection: "column", gap: 8 }}>
-          <div style={{ fontSize: 15, fontWeight: 800 }}>
-            {tocaRegalo ? `¡En este pedido te toca tu ½ kg de pastor gratis! (en compras desde $${MINIMO_REGALO})` : `Te faltan ${dinero(faltaLealtad)} en compras para tu ½ kg de pastor gratis`}
-          </div>
-          <div style={{ height: 10, borderRadius: 5, background: "#e2c9bf", overflow: "hidden" }}>
-            <div style={{ height: "100%", width: `${Math.max(4, Math.min(100, Math.round(avanceLealtad * 100)))}%`, background: C.primary, borderRadius: 5 }} />
-          </div>
-          <div style={{ fontSize: 12, color: C.muted }}>Cada {dinero(MONTO_PARA_REGALO)} que juntas en tus pedidos en línea te regalamos ½ kg de pastor.</div>
-        </div>
-      )}
-
       {!logged && (
         <div style={{ background: C.primary, color: "#fbf8f3", borderRadius: 16, padding: 18, display: "flex", flexDirection: "column", gap: 6 }}>
           <div style={{ fontSize: 12, letterSpacing: "0.08em", textTransform: "uppercase", opacity: 0.85 }}>Solo en tu primer pedido por la app</div>
@@ -1801,7 +1790,7 @@ function Acceso({ modo, logged, nombre, onCerrar, onSalir, onListo, onCuenta }: 
               ))}
             </div>
             <div style={{ fontSize: 15, color: C.muted, lineHeight: 1.5 }}>
-              {tipo === "existente" ? "Entra con tu celular y tu contraseña. Si no tienes o no la recuerdas, te mandamos un código por WhatsApp." : "Te mandamos un código por WhatsApp para confirmar tu número."}
+              {tipo === "existente" ? "Solo tu celular: te reconocemos con tu registro y te mandamos un código por WhatsApp." : "Te mandamos un código por WhatsApp para confirmar tu número."}
             </div>
             {tipo === "nuevo" && (
               <>
@@ -1811,31 +1800,17 @@ function Acceso({ modo, logged, nombre, onCerrar, onSalir, onListo, onCuenta }: 
             )}
             <label htmlFor="acc-tel" style={{ fontSize: 14, fontWeight: 600 }}>Tu celular (10 dígitos)</label>
             <input id="acc-tel" value={tel} onChange={(e) => setTel(e.target.value)} type="tel" inputMode="numeric" autoComplete="tel" style={inputStyle} />
-            {tipo === "existente" && (
-              <>
-                <label htmlFor="acc-pw" style={{ fontSize: 14, fontWeight: 600 }}>Tu contraseña o PIN</label>
-                <input id="acc-pw" value={clave} onChange={(e) => setClave(e.target.value)} onKeyDown={(e) => e.key === "Enter" && entrarConClave()} type="password" autoComplete="current-password" style={inputStyle} />
-              </>
-            )}
             {err && <div style={errorStyle}>{err}</div>}
-            {tipo === "existente" ? (
-              <>
-                <button onClick={entrarConClave} disabled={cargando} style={{ minHeight: 56, borderRadius: 28, border: 0, background: C.primary, color: "#fff", fontSize: 16, fontWeight: 800, cursor: "pointer", opacity: cargando ? 0.6 : 1 }}>
-                  {cargando ? "Entrando…" : modo === "checkout" ? "Entrar y confirmar pedido" : "Entrar"}
-                </button>
-                <button onClick={mandar} disabled={cargando} style={{ minHeight: 52, borderRadius: 26, border: `1px solid ${C.primary}`, background: "#fff", color: C.primary, fontSize: 15, fontWeight: 800, cursor: "pointer", opacity: cargando ? 0.6 : 1 }}>
-                  No tengo o no recuerdo mi contraseña: mándame un código
-                </button>
-              </>
-            ) : (
-              <button onClick={mandar} disabled={cargando} style={{ minHeight: 56, borderRadius: 28, border: 0, background: C.primary, color: "#fff", fontSize: 16, fontWeight: 800, cursor: "pointer", opacity: cargando ? 0.6 : 1 }}>
-                {cargando ? "Mandando…" : "Mandarme el código"}
-              </button>
+            <button onClick={mandar} disabled={cargando} style={{ minHeight: 56, borderRadius: 28, border: 0, background: C.primary, color: "#fff", fontSize: 16, fontWeight: 800, cursor: "pointer", opacity: cargando ? 0.6 : 1 }}>
+              {cargando ? "Mandando…" : "Mandarme el código"}
+            </button>
+            {tipo === "existente" && (
+              <button onClick={() => { setPaso("clave"); setErr(""); }} style={{ minHeight: 48, borderRadius: 24, border: `1px solid ${C.line}`, background: "#fff", color: C.primary, fontSize: 15, fontWeight: 700, cursor: "pointer" }}>Ya tengo contraseña: entrar con contraseña</button>
             )}
           </>
         ) : paso === "clave" ? (
           <>
-            <div style={{ fontSize: 15, color: C.muted, lineHeight: 1.5 }}>Si ya tenías PIN o contraseña de tu cuenta, entra con ella.</div>
+            <div style={{ fontSize: 15, color: C.muted, lineHeight: 1.5 }}>Entra con tu celular y tu contraseña (o tu PIN de la carnicería).</div>
             <label htmlFor="cl-tel" style={{ fontSize: 14, fontWeight: 600 }}>Tu celular (10 dígitos)</label>
             <input id="cl-tel" value={tel} onChange={(e) => setTel(e.target.value)} type="tel" inputMode="numeric" autoComplete="tel" style={inputStyle} />
             <label htmlFor="cl-pw" style={{ fontSize: 14, fontWeight: 600 }}>PIN o contraseña</label>
@@ -1844,7 +1819,7 @@ function Acceso({ modo, logged, nombre, onCerrar, onSalir, onListo, onCuenta }: 
             <button onClick={entrarConClave} disabled={cargando} style={{ minHeight: 56, borderRadius: 28, border: 0, background: C.primary, color: "#fff", fontSize: 16, fontWeight: 800, cursor: "pointer", opacity: cargando ? 0.6 : 1 }}>
               {cargando ? "Entrando…" : modo === "checkout" ? "Entrar y confirmar pedido" : "Entrar"}
             </button>
-            <button onClick={() => { setPaso("datos"); setErr(""); }} style={{ minHeight: 44, border: 0, background: "none", color: C.primary, fontWeight: 700, cursor: "pointer" }}>‹ Mejor mándame un código por WhatsApp</button>
+            <button onClick={() => { setPaso("datos"); setErr(""); }} style={{ minHeight: 44, border: 0, background: "none", color: C.primary, fontWeight: 700, cursor: "pointer" }}>‹ No la recuerdo: mándame un código por WhatsApp</button>
           </>
         ) : (
           <>
