@@ -10,6 +10,7 @@ import { verificarCodigoEmpleado } from "@/lib/verificar-codigo";
 import { resilientQuery } from "@/lib/resilience";
 import { logAudit } from "@/lib/audit-log";
 import QrScanner from "@/components/QrScanner";
+import { enviarPorWhatsApp, textoTicket } from "@/lib/whatsappEnvio";
 import { smartPrintTicket, smartPrintCreditTicket, openCashDrawer, type TicketData } from "@/lib/printer";
 import PrinterButton from "@/components/PrinterButton";
 import { moneyRound, roundingDiff } from "@/lib/money";
@@ -433,6 +434,13 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
   }
 
   // Scanner detection: el escáner USB escribe muy rápido (< 50ms entre chars)
+  // Celular del cliente para mandarle su ticket por WhatsApp (gratis, desde el WhatsApp de la carnicería)
+  async function celularDeCliente(customerId?: string | null): Promise<string | null> {
+    if (!customerId) return null;
+    const { data } = await supabase.from("customers").select("phone").eq("id", customerId).maybeSingle();
+    return (data?.phone as string | null) || null;
+  }
+
   const scanBufferRef = useRef("");
   const scanTimerRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -4083,6 +4091,23 @@ if (cashError) {
                             >
                               Imprimir ticket
                             </button>
+                            <button
+                              onClick={() => {
+                                if (!selectedTicket) return;
+                                enviarPorWhatsApp(
+                                  celularDeCliente(selectedTicket.customer_id),
+                                  textoTicket({
+                                    nombre: selectedTicket.customer_name,
+                                    folio: ticketFolio(selectedTicket.id) + (extraTickets.length > 0 ? ` +${extraTickets.length}` : ""),
+                                    total: combinedFinalTotal(),
+                                    ids: [selectedTicket.id, ...extraTickets.map((t) => t.id)],
+                                  })
+                                );
+                              }}
+                              style={secondaryActionButtonStyle}
+                            >
+                              📲 Enviar por WhatsApp
+                            </button>
                             <button onClick={closePrintAndReset} style={secondaryActionButtonStyle}>
                               Cerrar
                             </button>
@@ -4811,6 +4836,20 @@ if (cashError) {
                         style={successButtonStyle}
                       >
                         🖨️ Reimprimir ticket
+                      </button>
+
+                      <button
+                        onClick={() => {
+                          if (!historialTicket) return;
+                          const totalW = moneyRound(Math.max(0, ticketTotal(historialTicket) - Number(historialTicket.discount_amount || 0)));
+                          enviarPorWhatsApp(
+                            celularDeCliente(historialTicket.customer_id),
+                            textoTicket({ nombre: historialTicket.customer_name, folio: ticketFolio(historialTicket.id), total: totalW, ids: [historialTicket.id] })
+                          );
+                        }}
+                        style={secondaryActionButtonStyle}
+                      >
+                        📲 Enviar por WhatsApp
                       </button>
 
                       <button

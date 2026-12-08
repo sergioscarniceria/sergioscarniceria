@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
+import { enviarPorWhatsApp, textoAbono } from "@/lib/whatsappEnvio";
 import { getSupabaseClient } from "@/lib/supabase";
 import { logAudit } from "@/lib/audit-log";
 
@@ -87,6 +88,8 @@ export default function NuevoPagoCxcPage() {
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("efectivo");
   const [reference, setReference] = useState("");
   const [notes, setNotes] = useState("");
+  // Último abono guardado, para poder mandar su recibo por WhatsApp
+  const [ultimoAbono, setUltimoAbono] = useState<{ id: string; nombre: string; telefono: string | null; monto: number; saldo: number } | null>(null);
 
   useEffect(() => {
     loadCustomers();
@@ -409,6 +412,7 @@ export default function NuevoPagoCxcPage() {
       newTotalBalance,
     }, receiptWin);
 
+    setUltimoAbono({ id: paymentData.id, nombre: selectedCustomer.name, telefono: selectedCustomer.phone || null, monto: paymentAmount, saldo: newTotalBalance });
     alert("Pago registrado y aplicado correctamente");
 
     clearForm();
@@ -433,6 +437,22 @@ export default function NuevoPagoCxcPage() {
     <div style={pageStyle}>
       <div style={glowTopLeft} />
       <div style={glowTopRight} />
+
+      {ultimoAbono && (
+        <div style={{ position: "relative", zIndex: 5, maxWidth: 720, margin: "12px auto", padding: "14px 16px", borderRadius: 16, background: "rgba(31,122,77,0.12)", border: "1px solid rgba(31,122,77,0.3)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+          <div style={{ fontWeight: 700, color: "#1f5c3b" }}>Abono de {ultimoAbono.nombre} guardado: ${Math.ceil(ultimoAbono.monto).toLocaleString("es-MX")}</div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button
+              onClick={() => enviarPorWhatsApp(ultimoAbono.telefono, textoAbono({ nombre: ultimoAbono.nombre, monto: ultimoAbono.monto, saldo: ultimoAbono.saldo, id: ultimoAbono.id }))}
+              style={{ padding: "12px 16px", borderRadius: 12, border: "none", background: "#1f7a4d", color: "white", fontWeight: 800, cursor: "pointer" }}
+            >
+              📲 Mandar recibo por WhatsApp
+            </button>
+            <button onClick={() => setUltimoAbono(null)} style={{ padding: "12px 14px", borderRadius: 12, border: "1px solid rgba(31,122,77,0.3)", background: "white", color: "#1f5c3b", fontWeight: 700, cursor: "pointer" }}>Cerrar</button>
+          </div>
+        </div>
+      )}
+
 
       <div style={shellStyle}>
         <div style={topBarStyle}>
