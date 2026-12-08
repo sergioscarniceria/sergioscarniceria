@@ -9,6 +9,7 @@ import PrinterButton from "@/components/PrinterButton";
 import ScaleButton from "@/components/ScaleButton";
 import { getScale } from "@/lib/scale";
 import { sendCfd, type CfdItemLine } from "@/lib/cfd-channel";
+import QrScanner from "@/components/QrScanner";
 
 type Item = {
   id: string;
@@ -234,6 +235,10 @@ const [isPOS, setIsPOS] = useState(false);
 const [prodOrders, setProdOrders] = useState<Ticket[]>([]);
 const [showProdOrders, setShowProdOrders] = useState(false);
 const [pulledOrderId, setPulledOrderId] = useState<string | null>(null);
+// Tarjeta de cliente: el lector solo escucha cuando el carnicero toca "Escanear tarjeta"
+const [showClientScan, setShowClientScan] = useState(false);
+const [clientScanCam, setClientScanCam] = useState(false);
+const [clientScanMsg, setClientScanMsg] = useState("");
 const [pulledInfo, setPulledInfo] = useState<{ cliente: string; notas: string; origen: string } | null>(null);
 
 // Báscula Torrey
@@ -430,6 +435,52 @@ async function loadCustomers() {
 
   setCustomers((data as Customer[]) || []);
 }
+
+// Recibe lo que leyó el lector (o la cámara) y deja seleccionado al cliente.
+// Tolera lectores con teclado en español, que cambian el guion por otro signo.
+async function usarTarjetaCliente(texto: string) {
+  const limpio = (texto || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const m = limpio.match(/cli([0-9a-f]{32})/);
+  if (!m) {
+    setClientScanMsg("Ese código no es una tarjeta de cliente. Pídele que abra “Mi cuenta” en la página y muestre su tarjeta.");
+    return;
+  }
+  const h = m[1];
+  const id = `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+  const { data, error } = await supabase.from("customers").select("id, name, customer_type, discount_percent").eq("id", id).maybeSingle();
+  if (error || !data) {
+    setClientScanMsg("No encontramos a ese cliente. Intenta de nuevo o búscalo por nombre.");
+    return;
+  }
+  const cliente = data as Customer;
+  setCustomers((prev) => (prev.some((c) => c.id === cliente.id) ? prev : [...prev, cliente]));
+  setCustomerMode("existente");
+  setSelectedCustomerId(cliente.id);
+  setShowClientScan(false);
+  setClientScanCam(false);
+  setClientScanMsg("");
+}
+
+// Mientras la ventana de escaneo está abierta, lo que "teclea" el lector se captura aquí
+useEffect(() => {
+  if (!showClientScan || clientScanCam) return;
+  let buffer = "";
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === "Escape") { setShowClientScan(false); setClientScanMsg(""); return; }
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === "Enter") {
+      const leido = buffer;
+      buffer = "";
+      if (leido.length >= 8) usarTarjetaCliente(leido);
+      return;
+    }
+    if (e.key.length === 1) buffer += e.key;
+  };
+  window.addEventListener("keydown", onKey, true);
+  return () => window.removeEventListener("keydown", onKey, true);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+}, [showClientScan, clientScanCam]);
 
 function pullProdOrder(order: Ticket) {
   if (items.length > 0 && !confirm("Ya tienes productos en el carrito. ¿Reemplazar con este pedido?")) return;
@@ -1447,6 +1498,32 @@ const paidTickets = useMemo(() => {
     <p style={panelSubtitleStyle}>Vas armando el pedido en tiempo real</p>
     <div style={fieldBlockStyle}>
       <label style={fieldLabelStyle}>Cliente</label>
+
+      <button
+        onClick={() => { setClientScanMsg(""); setClientScanCam(false); setShowClientScan(true); }}
+        style={{ width: "100%", minHeight: 52, marginBottom: 10, borderRadius: 14, border: `2px solid ${COLORS.primary}`, background: "white", color: COLORS.primary, fontWeight: 800, fontSize: 16, cursor: "pointer" }}
+      >
+        📷 Escanear tarjeta de cliente
+      </button>
+
+      {showClientScan && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.55)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+          <div style={{ background: "white", borderRadius: 20, padding: 24, width: "min(460px, 100%)", display: "flex", flexDirection: "column", gap: 14, textAlign: "center" }}>
+            <div style={{ fontSize: 22, fontWeight: 800, color: COLORS.text }}>Escanear tarjeta de cliente</div>
+            {clientScanCam ? (
+              <QrScanner onScan={(d) => usarTarjetaCliente(d)} onClose={() => setClientScanCam(false)} />
+            ) : (
+              <>
+                <div style={{ fontSize: 48 }}>📷</div>
+                <div style={{ fontSize: 16, color: COLORS.text, fontWeight: 600, lineHeight: 1.5 }}>Lector listo. Pídele al cliente que acerque el código QR de su tarjeta.</div>
+                <button onClick={() => { setClientScanMsg(""); setClientScanCam(true); }} style={{ minHeight: 48, borderRadius: 12, border: `1px solid ${COLORS.border}`, background: COLORS.bgSoft, color: COLORS.text, fontWeight: 700, cursor: "pointer" }}>Usar la cámara de este equipo</button>
+              </>
+            )}
+            {clientScanMsg && <div style={{ background: "rgba(180,35,24,0.08)", color: COLORS.danger, borderRadius: 12, padding: 12, fontWeight: 700, fontSize: 14 }}>{clientScanMsg}</div>}
+            <button onClick={() => { setShowClientScan(false); setClientScanCam(false); setClientScanMsg(""); }} style={{ minHeight: 48, borderRadius: 12, border: 0, background: COLORS.primary, color: "white", fontWeight: 800, cursor: "pointer" }}>Cancelar</button>
+          </div>
+        </div>
+      )}
 
       <div style={customerModeWrapStyle}>
         <button
