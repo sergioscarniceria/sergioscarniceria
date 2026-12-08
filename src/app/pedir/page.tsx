@@ -12,6 +12,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import QRCode from "qrcode";
 import { getSupabaseClient } from "@/lib/supabase";
 import { RECIPES, type Recipe } from "@/lib/recetas";
 
@@ -1943,6 +1944,13 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
   const [porCancelar, setPorCancelar] = useState<string | null>(null);
   const [cancelando, setCancelando] = useState(false);
   const [avisoCancel, setAvisoCancel] = useState<{ ok: boolean; t: string } | null>(null);
+  // Tarjeta de cliente: QR "CLI-<id>", el mismo formato que ya lee el escáner de Caja
+  const [qrCliente, setQrCliente] = useState("");
+  const [qrGrande, setQrGrande] = useState(false);
+  useEffect(() => {
+    if (!customerId) { setQrCliente(""); return; }
+    QRCode.toDataURL(`CLI-${customerId}`, { width: 480, margin: 1, errorCorrectionLevel: "M" }).then(setQrCliente).catch(() => setQrCliente(""));
+  }, [customerId]);
 
   async function cancelarPedido(o: HistRow) {
     if (!customerId) return;
@@ -2123,6 +2131,19 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
         <h1 style={{ margin: 0, fontSize: 24, fontWeight: 800 }}>Hola{info.nombre ? `, ${info.nombre.split(" ")[0]}` : ""}</h1>
         <div style={{ color: C.muted, fontSize: 14 }}>{info.nombre}{info.tipo === "mayoreo" ? " · Cliente de mayoreo" : ""}</div>
       </div>
+
+      {/* Tarjeta de cliente con QR */}
+      {qrCliente && (
+        <button onClick={() => setQrGrande((v) => !v)} style={{ border: 0, textAlign: "left", cursor: "pointer", background: C.primary, color: "#fff", borderRadius: 18, padding: 16, display: "flex", flexDirection: qrGrande ? "column" : "row", alignItems: "center", gap: 14 }}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={qrCliente} alt="Código QR de cliente" style={{ width: qrGrande ? "min(280px, 80vw)" : 96, height: "auto", borderRadius: 10, background: "#fff", padding: 6, flexShrink: 0 }} />
+          <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: qrGrande ? "center" : "flex-start", textAlign: qrGrande ? "center" : "left" }}>
+            <div style={{ fontSize: 12, letterSpacing: "0.08em", textTransform: "uppercase", opacity: 0.85, fontWeight: 700 }}>Tarjeta de cliente</div>
+            <div style={{ fontSize: 19, fontWeight: 800, lineHeight: 1.2 }}>{info.nombre || "Sergio's Carnicería"}</div>
+            <div style={{ fontSize: 13, opacity: 0.9 }}>{qrGrande ? "Muestra este código en el mostrador o en caja" : "Toca para agrandar y mostrarla en la carnicería"}</div>
+          </div>
+        </button>
+      )}
 
       {/* Resumen */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10 }}>
