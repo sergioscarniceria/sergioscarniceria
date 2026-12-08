@@ -328,6 +328,7 @@ export type TicketData = {
   total: number;
   paymentMethod?: string | null;
   change?: number;
+  cashReceived?: number;
   qrData?: string;
   notes?: string | null;
   // Pedidos con entrega: dirección y notas para el repartidor, impresas al pie
@@ -443,6 +444,10 @@ export function buildTicketBytes(ticket: TicketData): number[] {
     b.push(...twoColumns("Pago:", methods[ticket.paymentMethod] || ticket.paymentMethod));
   }
 
+  if (ticket.cashReceived && ticket.cashReceived > 0) {
+    b.push(...twoColumns("Pagado con:", `$${money(ticket.cashReceived)}`));
+    if (!(ticket.change && ticket.change > 0)) b.push(...twoColumns("Cambio:", "$0"));
+  }
   if (ticket.change && ticket.change > 0) {
     b.push(...twoColumns("Cambio:", `$${money(ticket.change)}`));
   }
@@ -762,6 +767,7 @@ export async function browserPrintTicket(ticket: TicketData): Promise<void> {
     ${discountHtml}
     <tr class="total"><td>TOTAL</td><td style="text-align:right">$${money(ticket.total)}</td></tr>
     ${ticket.paymentMethod ? `<tr><td>Pago</td><td style="text-align:right">${ticket.paymentMethod}</td></tr>` : ""}
+    ${ticket.cashReceived && ticket.cashReceived > 0 ? `<tr><td>Pagado con</td><td style="text-align:right">$${money(ticket.cashReceived)}</td></tr>` : ""}
     ${ticket.change && ticket.change > 0 ? `<tr><td>Cambio</td><td style="text-align:right">$${money(ticket.change)}</td></tr>` : ""}
   </table>
   ${qrHtml}

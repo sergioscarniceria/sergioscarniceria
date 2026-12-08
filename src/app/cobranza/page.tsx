@@ -281,6 +281,8 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
   const [discountMode, setDiscountMode] = useState<"none" | "percent" | "amount">("none");
   const [discountValue, setDiscountValue] = useState("");
   const [showPrintTicket, setShowPrintTicket] = useState(false);
+  // Con cuánto pagó el cliente y su cambio: se queda a la vista después de cobrar
+  const [pagoInfo, setPagoInfo] = useState<{ recibido: number; cambio: number } | null>(null);
   const [showCreditPrint, setShowCreditPrint] = useState(false);
   const [creditPrintTicket, setCreditPrintTicket] = useState<TicketData | null>(null);
   const [showQrScanner, setShowQrScanner] = useState(false);
@@ -1376,6 +1378,10 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
     });
 
     // Mostrar ticket imprimible
+    {
+      const rec = method === "efectivo" ? moneyRound(Number(extra.cashReceived || 0)) : 0;
+      setPagoInfo(rec > 0 ? { recibido: rec, cambio: Math.max(0, rec - moneyRound(finalTotal)) } : null);
+    }
     setShowPrintTicket(true);
     setSaving(false);
   }
@@ -1590,12 +1596,14 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
     sendCfd("caja", { type: "pago_confirmado", total: moneyRound(finalTotal), customerName: selectedTicket.customer_name || undefined, method: "mixto" });
 
     setShowMixedPay(false);
+    setPagoInfo(null);
     setShowPrintTicket(true);
     setSaving(false);
   }
 
   function closePrintAndReset() {
     setShowPrintTicket(false);
+    setPagoInfo(null);
     setSelectedTicket(null);
     setExtraTickets([]);
     setDiscountMode("none");
@@ -4115,6 +4123,8 @@ if (cashError) {
                                   total: combinedFinalTotal(),
                                   qrData: selectedTicket.id,
                                   type: "cobro",
+                                  cashReceived: pagoInfo?.recibido,
+                                  change: pagoInfo?.cambio,
                                 };
                                 smartPrintTicket(ticketForPrint);
                                 openCashDrawer().catch(() => {});
@@ -4215,6 +4225,18 @@ if (cashError) {
                               <span>TOTAL</span>
                               <span>${money(combinedFinalTotal())}</span>
                             </div>
+                            {pagoInfo && (
+                              <>
+                                <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, fontSize: 15, margin: "4px 0" }}>
+                                  <span>PAGADO CON</span>
+                                  <span>${money(pagoInfo.recibido)}</span>
+                                </div>
+                                <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 900, fontSize: 22, margin: "6px 0", padding: "8px 10px", borderRadius: 8, background: "#e8f3ec", color: "#1f5c3b" }}>
+                                  <span>CAMBIO</span>
+                                  <span>${money(pagoInfo.cambio)}</span>
+                                </div>
+                              </>
+                            )}
 
                             <div style={{ textAlign: "center", margin: "8px 0" }}>
                               <img
