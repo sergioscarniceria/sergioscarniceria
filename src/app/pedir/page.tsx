@@ -98,6 +98,14 @@ const REGALO = { producto: "Pastor", kilos: 0.5 };
 // Lealtad: ½ kg de pastor por cada $6,000 acumulados en pedidos de la tienda en línea
 const MONTO_PARA_REGALO = 6000;
 const MARCA_WEB = "tienda en línea";
+// Puntos: 1 punto por cada $100 de compra; cada punto vale $1. Solo se canjean por estos regalos.
+const CANJES: { nombre: string; puntos: number }[] = [
+  { nombre: "Sal ahumada de la casa", puntos: 70 },
+  { nombre: "Sal de vino tinto de la casa", puntos: 70 },
+  { nombre: "½ kg de pastor", puntos: 80 },
+  { nombre: "¼ kg de tocino premium", puntos: 160 },
+  { nombre: "½ kg de carrillera", puntos: 170 },
+];
 const MARCA_LEALTAD = "REGALO LEALTAD";
 const MINIMO_REGALO = 500; // compra mínima (aprox.) para llevarse el regalo
 
@@ -2185,12 +2193,29 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
         <div style={{ ...tarjeta, gap: 2 }}>
           <div style={{ fontSize: 13, color: C.muted, fontWeight: 600 }}>Mis puntos</div>
           <div style={{ fontSize: 28, fontWeight: 900, color: C.primary }}>{info.puntos.toLocaleString("es-MX")}</div>
+          <div style={{ fontSize: 12, color: C.muted, fontWeight: 600 }}>
+            {info.puntos >= CANJES[0].puntos ? "Ya te alcanza para un regalo" : `Te faltan ${CANJES[0].puntos - info.puntos} para tu primer regalo`}
+          </div>
         </div>
         <div style={{ ...tarjeta, gap: 2, background: adeudo > 0 ? C.amberSoft : C.card, borderColor: vencidas.length > 0 ? "#d9534f" : adeudo > 0 ? C.amberLine : C.line }}>
           <div style={{ fontSize: 13, color: C.muted, fontWeight: 600 }}>Lo que debo</div>
           <div style={{ fontSize: 28, fontWeight: 900, color: adeudo > 0 ? C.amberText : C.green }}>{dinero(Math.ceil(adeudo))}</div>
           {vencidas.length > 0 && <div style={{ fontSize: 12, color: "#b3261e", fontWeight: 700 }}>{vencidas.length} {vencidas.length === 1 ? "nota vencida" : "notas vencidas"}</div>}
         </div>
+      </div>
+      <div style={tarjeta}>
+        <div style={titulo}>Regalos con mis puntos</div>
+        <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.5 }}>Ganas 1 punto por cada $100 que compras, en la carnicería o en línea.</div>
+        {CANJES.map((g) => {
+          const alcanza = info.puntos >= g.puntos;
+          return (
+            <div key={g.nombre} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, borderTop: `1px solid ${C.line}`, paddingTop: 8, fontSize: 14 }}>
+              <span><b>{g.nombre}</b><br /><span style={{ color: C.muted }}>{g.puntos} puntos</span></span>
+              <span style={{ fontWeight: 800, color: alcanza ? C.green : C.muted, textAlign: "right", whiteSpace: "nowrap" }}>{alcanza ? "Ya te alcanza" : `Te faltan ${g.puntos - info.puntos}`}</span>
+            </div>
+          );
+        })}
+        <div style={{ fontSize: 13, color: C.muted }}>Muy pronto podrás canjearlos desde aquí.</div>
       </div>
       <div style={tarjeta}>
         <div style={titulo}>Mi crédito</div>
