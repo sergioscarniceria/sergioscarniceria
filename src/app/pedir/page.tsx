@@ -1801,7 +1801,7 @@ function Acceso({ modo, logged, nombre, onCerrar, onSalir, onListo, onCuenta }: 
               ))}
             </div>
             <div style={{ fontSize: 15, color: C.muted, lineHeight: 1.5 }}>
-              {tipo === "existente" ? "Solo tu celular: te reconocemos con tu registro y te mandamos un código por WhatsApp." : "Te mandamos un código por WhatsApp para confirmar tu número. Sin contraseñas."}
+              {tipo === "existente" ? "Entra con tu celular y tu contraseña. Si no tienes o no la recuerdas, te mandamos un código por WhatsApp." : "Te mandamos un código por WhatsApp para confirmar tu número."}
             </div>
             {tipo === "nuevo" && (
               <>
@@ -1811,11 +1811,27 @@ function Acceso({ modo, logged, nombre, onCerrar, onSalir, onListo, onCuenta }: 
             )}
             <label htmlFor="acc-tel" style={{ fontSize: 14, fontWeight: 600 }}>Tu celular (10 dígitos)</label>
             <input id="acc-tel" value={tel} onChange={(e) => setTel(e.target.value)} type="tel" inputMode="numeric" autoComplete="tel" style={inputStyle} />
+            {tipo === "existente" && (
+              <>
+                <label htmlFor="acc-pw" style={{ fontSize: 14, fontWeight: 600 }}>Tu contraseña o PIN</label>
+                <input id="acc-pw" value={clave} onChange={(e) => setClave(e.target.value)} onKeyDown={(e) => e.key === "Enter" && entrarConClave()} type="password" autoComplete="current-password" style={inputStyle} />
+              </>
+            )}
             {err && <div style={errorStyle}>{err}</div>}
-            <button onClick={mandar} disabled={cargando} style={{ minHeight: 56, borderRadius: 28, border: 0, background: C.primary, color: "#fff", fontSize: 16, fontWeight: 800, cursor: "pointer", opacity: cargando ? 0.6 : 1 }}>
-              {cargando ? "Mandando…" : "Mandarme el código"}
-            </button>
-            <button onClick={() => { setPaso("clave"); setErr(""); }} style={{ minHeight: 44, border: 0, background: "none", color: C.muted, fontSize: 14, textDecoration: "underline", cursor: "pointer" }}>Entrar con PIN o contraseña</button>
+            {tipo === "existente" ? (
+              <>
+                <button onClick={entrarConClave} disabled={cargando} style={{ minHeight: 56, borderRadius: 28, border: 0, background: C.primary, color: "#fff", fontSize: 16, fontWeight: 800, cursor: "pointer", opacity: cargando ? 0.6 : 1 }}>
+                  {cargando ? "Entrando…" : modo === "checkout" ? "Entrar y confirmar pedido" : "Entrar"}
+                </button>
+                <button onClick={mandar} disabled={cargando} style={{ minHeight: 52, borderRadius: 26, border: `1px solid ${C.primary}`, background: "#fff", color: C.primary, fontSize: 15, fontWeight: 800, cursor: "pointer", opacity: cargando ? 0.6 : 1 }}>
+                  No tengo o no recuerdo mi contraseña: mándame un código
+                </button>
+              </>
+            ) : (
+              <button onClick={mandar} disabled={cargando} style={{ minHeight: 56, borderRadius: 28, border: 0, background: C.primary, color: "#fff", fontSize: 16, fontWeight: 800, cursor: "pointer", opacity: cargando ? 0.6 : 1 }}>
+                {cargando ? "Mandando…" : "Mandarme el código"}
+              </button>
+            )}
           </>
         ) : paso === "clave" ? (
           <>
@@ -1992,6 +2008,36 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
   const [notaAbierta, setNotaAbierta] = useState<string | null>(null);
   const [cobros, setCobros] = useState<Record<string, { amount: number; payment_method: string | null; created_at: string }[]>>({});
   const [verClave, setVerClave] = useState(false);
+  const [verAbonos, setVerAbonos] = useState(false);
+  const [verPedidos, setVerPedidos] = useState(false);
+  const [abrioPedidosSolo, setAbrioPedidosSolo] = useState(false);
+  // null = todavía no se sabe; false = aún no crea su contraseña
+  const [tieneClave, setTieneClave] = useState<boolean | null>(null);
+  const [claveDespues, setClaveDespues] = useState(false);
+  useEffect(() => {
+    if (!customerId) return;
+    (async () => {
+      try {
+        const { data } = await supabase.auth.getSession();
+        const token = data?.session?.access_token;
+        if (!token) return;
+        const res = await fetch("/api/portal/actualizar-mi-password", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ access_token: token, check: true }) });
+        const r = await res.json().catch(() => ({}));
+        if (res.ok && typeof r?.tiene === "boolean") setTieneClave(r.tiene);
+      } catch {
+        /* si falla, simplemente no se muestra el aviso */
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customerId]);
+  // Si hay un pedido en curso, la lista de pedidos se abre sola para que vea su estado
+  useEffect(() => {
+    if (abrioPedidosSolo) return;
+    if (hist.some((o) => o.status === "nuevo" || o.status === "pendiente" || o.status === "proceso" || o.delivery_status === "en_camino")) {
+      setVerPedidos(true);
+      setAbrioPedidosSolo(true);
+    }
+  }, [hist, abrioPedidosSolo]);
   const [clave1, setClave1] = useState("");
   const [clave2, setClave2] = useState("");
   const [msgClave, setMsgClave] = useState<{ ok: boolean; t: string } | null>(null);
@@ -2030,7 +2076,8 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
         const r = await res.json().catch(() => ({}));
         if (!res.ok) setMsgClave({ ok: false, t: r?.error || "No se pudo cambiar." });
         else {
-          setMsgClave({ ok: true, t: "Listo, ya puedes entrar con tu nueva contraseña ✅" });
+          setMsgClave({ ok: true, t: "Listo, ya puedes entrar con tu contraseña ✅" });
+          setTieneClave(true);
           setClave1("");
           setClave2("");
         }
@@ -2132,6 +2179,19 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
         <div style={{ color: C.muted, fontSize: 14 }}>{info.nombre}{info.tipo === "mayoreo" ? " · Cliente de mayoreo" : ""}</div>
       </div>
 
+      {/* Primero: crear contraseña (no bloquea; puede seguir entrando con código) */}
+      {tieneClave === false && !claveDespues && (
+        <div style={{ ...tarjeta, border: `2px solid ${C.primary}` }}>
+          <div style={titulo}>🔒 Crea tu contraseña</div>
+          <div style={{ fontSize: 14, color: C.muted, lineHeight: 1.5 }}>Así entras más rápido la próxima vez, sin esperar el código de WhatsApp.</div>
+            <input type="password" value={clave1} onChange={(e) => setClave1(e.target.value)} placeholder="Nueva contraseña (mínimo 6)" autoComplete="new-password" style={inputStyle} />
+            <input type="password" value={clave2} onChange={(e) => setClave2(e.target.value)} placeholder="Repítela" autoComplete="new-password" style={inputStyle} />
+            {msgClave && <div style={{ ...errorStyle, ...(msgClave.ok ? { background: C.greenSoft, color: "#1f5c3b" } : {}) }}>{msgClave.t}</div>}
+          <button onClick={cambiarClave} disabled={guardandoClave} style={{ minHeight: 48, borderRadius: 24, border: 0, background: C.primary, color: "#fff", fontWeight: 800, cursor: "pointer", opacity: guardandoClave ? 0.6 : 1 }}>{guardandoClave ? "Guardando…" : "Guardar mi contraseña"}</button>
+          <button onClick={() => setClaveDespues(true)} style={{ minHeight: 40, border: 0, background: "none", color: C.muted, fontWeight: 700, cursor: "pointer" }}>Ahora no</button>
+        </div>
+      )}
+
       {/* Tarjeta de cliente con QR */}
       {qrCliente && (
         <button onClick={() => setQrGrande((v) => !v)} style={{ border: 0, textAlign: "left", cursor: "pointer", background: C.primary, color: "#fff", borderRadius: 18, padding: 16, display: "flex", flexDirection: qrGrande ? "column" : "row", alignItems: "center", gap: 14 }}>
@@ -2214,8 +2274,10 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
 
       {pagos.length > 0 && (
         <div style={tarjeta}>
-          <div style={titulo}>Mis últimos abonos</div>
-          {pagos.map((p) => (
+          <button onClick={() => setVerAbonos(!verAbonos)} style={{ border: 0, background: "none", padding: 0, textAlign: "left", cursor: "pointer", color: C.text, display: "flex", justifyContent: "space-between", alignItems: "center", minHeight: 32 }}>
+            <span style={titulo}>Mis últimos abonos ({pagos.length})</span><span style={{ color: C.muted }}>{verAbonos ? "▲" : "▼"}</span>
+          </button>
+          {verAbonos && pagos.map((p) => (
             <div key={p.id} style={{ display: "flex", justifyContent: "space-between", borderTop: `1px solid ${C.line}`, paddingTop: 8, fontSize: 14 }}>
               <span>{fechaCorta(p.payment_date)} · {p.payment_method || ""}</span>
               <b style={{ color: C.green }}>{dinero(Math.round(Number(p.amount || 0) * 100) / 100)}</b>
@@ -2226,10 +2288,12 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
 
       {/* Historial */}
       <div style={tarjeta}>
-        <div style={titulo}>Todos mis pedidos</div>
+        <button onClick={() => setVerPedidos(!verPedidos)} style={{ border: 0, background: "none", padding: 0, textAlign: "left", cursor: "pointer", color: C.text, display: "flex", justifyContent: "space-between", alignItems: "center", minHeight: 32 }}>
+          <span style={titulo}>Todos mis pedidos</span><span style={{ color: C.muted }}>{verPedidos ? "▲" : "▼"}</span>
+        </button>
         {avisoCancel && <div style={{ ...errorStyle, ...(avisoCancel.ok ? { background: C.greenSoft, color: "#1f5c3b" } : {}) }}>{avisoCancel.t}</div>}
-        {hist.length === 0 && <div style={{ color: C.muted, fontSize: 14 }}>Todavía no tienes pedidos.</div>}
-        {hist.map((o) => {
+        {verPedidos && hist.length === 0 && <div style={{ color: C.muted, fontSize: 14 }}>Todavía no tienes pedidos.</div>}
+        {verPedidos && hist.map((o) => {
           const et = etiquetaPedido(o);
           const items = (o.order_items || []).filter((it) => Number(it.price || 0) > 0 || it.product);
           const ver = abierto === o.id;
@@ -2290,7 +2354,7 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
             </div>
           );
         })}
-        {hayMas && (
+        {verPedidos && hayMas && (
           <button onClick={verMas} disabled={cargandoMas} style={{ minHeight: 46, borderRadius: 23, border: `1px solid ${C.line}`, background: C.soft, color: C.text, fontWeight: 700, cursor: "pointer" }}>
             {cargandoMas ? "Cargando…" : "Ver pedidos anteriores"}
           </button>
@@ -2300,11 +2364,11 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
       <button onClick={onMisDatos} style={{ minHeight: 52, borderRadius: 26, border: `1px solid ${C.primary}`, background: "#fff", color: C.primary, fontWeight: 800, cursor: "pointer" }}>Editar mis datos (nombre y dirección)</button>
       <div style={tarjeta}>
         <button onClick={() => setVerClave(!verClave)} style={{ border: 0, background: "none", padding: 0, textAlign: "left", cursor: "pointer", color: C.text, fontWeight: 800, fontSize: 15, display: "flex", justifyContent: "space-between" }}>
-          <span>🔒 Contraseña (opcional)</span><span style={{ color: C.muted }}>{verClave ? "▲" : "▼"}</span>
+          <span>🔒 {tieneClave ? "Cambiar mi contraseña" : "Crear mi contraseña"}</span><span style={{ color: C.muted }}>{verClave ? "▲" : "▼"}</span>
         </button>
         {verClave && (
           <>
-            <div style={{ fontSize: 13, color: C.muted }}>No es necesaria: siempre puedes entrar con un código por WhatsApp. Si prefieres una contraseña, ponla aquí.</div>
+            <div style={{ fontSize: 13, color: C.muted }}>Con tu contraseña entras más rápido. Si se te olvida, te mandamos un código por WhatsApp.</div>
             <input type="password" value={clave1} onChange={(e) => setClave1(e.target.value)} placeholder="Nueva contraseña (mínimo 6)" autoComplete="new-password" style={inputStyle} />
             <input type="password" value={clave2} onChange={(e) => setClave2(e.target.value)} placeholder="Repítela" autoComplete="new-password" style={inputStyle} />
             {msgClave && <div style={{ ...errorStyle, ...(msgClave.ok ? { background: C.greenSoft, color: "#1f5c3b" } : {}) }}>{msgClave.t}</div>}

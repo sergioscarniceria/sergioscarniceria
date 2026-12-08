@@ -12,11 +12,12 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     const { access_token, new_password } = body;
+    const soloConsultar = body?.check === true;
 
-    if (!access_token || !new_password) {
+    if (!access_token || (!soloConsultar && !new_password)) {
       return NextResponse.json({ error: "Faltan datos" }, { status: 400 });
     }
-    if (new_password.length < 6) {
+    if (!soloConsultar && new_password.length < 6) {
       return NextResponse.json({ error: "Mínimo 6 caracteres" }, { status: 400 });
     }
 
@@ -42,6 +43,15 @@ export async function POST(request: Request) {
 
     if (!profile?.customer_id) {
       return NextResponse.json({ error: "Perfil no encontrado" }, { status: 404 });
+    }
+
+    // Solo consultar si el cliente ya creó su propia contraseña (no se devuelve la contraseña).
+    // Las que genera el sistema al entrar con código ("wa-…") o con PIN ("pin-…") no cuentan.
+    if (soloConsultar) {
+      const { data: cli } = await sb.from("customers").select("portal_password").eq("id", profile.customer_id).maybeSingle();
+      const pw = String(cli?.portal_password || "");
+      const tiene = pw.length >= 6 && !/^wa-\d{6}-/.test(pw) && !/^pin-\d{4}-/.test(pw);
+      return NextResponse.json({ success: true, tiene });
     }
 
     // Actualizar tanto el auth user password como el portal_password
