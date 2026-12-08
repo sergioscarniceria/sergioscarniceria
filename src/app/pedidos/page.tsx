@@ -35,7 +35,13 @@ type Order = {
   payment_method?: string | null;
   order_items?: OrderItem[];
   captured_by?: string | null;
+  discount_percent?: number | null;
+  discount_amount?: number | null;
 };
+
+// Renglón mientras se edita un pedido (cant = kilos, o piezas si es por pieza)
+type EditLinea = { id: string | null; product: string; cant: string; price: number; sale_type: "kg" | "pieza"; is_fixed_price_piece: boolean; borrar: boolean };
+type ProductoCat = { name: string; price: number | null; fixed_piece_price: number | null; is_fixed_price_by_piece: boolean | null; is_excluded_from_discount: boolean | null };
 
 const COLORS = {
   bg: "#f7f1e8",
@@ -95,6 +101,13 @@ const [search, setSearch] = useState("");
 const [changingId, setChangingId] = useState<string | null>(null);
 const [editingDateId, setEditingDateId] = useState<string | null>(null);
 const [dateDraft, setDateDraft] = useState<string>("");
+// Editar pedido (solo mientras está "nuevo", sin carnicero y sin pago)
+const [editOrder, setEditOrder] = useState<Order | null>(null);
+const [editLineas, setEditLineas] = useState<EditLinea[]>([]);
+const [editNotas, setEditNotas] = useState("");
+const [editGuardando, setEditGuardando] = useState(false);
+const [catalogo, setCatalogo] = useState<ProductoCat[]>([]);
+const [editNuevoProd, setEditNuevoProd] = useState("");
 
   async function loadOrders() {
     const supabase = getSupabaseClient();
@@ -263,6 +276,122 @@ const [dateDraft, setDateDraft] = useState<string>("");
 
     setChangingId(null);
     loadOrders();
+  }
+
+  function sePuedeEditar(o: Order) {
+    return o.status === "nuevo" && !o.butcher_name && o.payment_status !== "pagado" && o.payment_status !== "credito" && o.payment_status !== "credito_autorizado" && o.delivery_status !== "entregado";
+  }
+
+  async function abrirEditar(o: Order) {
+    setEditOrder(o);
+    setEditNotas(o.notes || "");
+    setEditNuevoProd("");
+    setEditLineas(
+      (o.order_items || []).map((i) => ({
+        id: i.id,
+        product: i.product,
+        cant: String(i.sale_type === "pieza" ? Number(i.quantity || 0) : Number(i.kilos || 0)),
+        price: Number(i.price || 0),
+        sale_type: i.sale_type === "pieza" ? "pieza" : "kg",
+        is_fixed_price_piece: Boolean(i.is_fixed_price_piece),
+        borrar: false,
+      }))
+    );
+    if (catalogo.length === 0) {
+      const supabase = getSupabaseClient();
+      const { data } = await supabase.from("products").select("name, price, fixed_piece_price, is_fixed_price_by_piece, is_excluded_from_discount").eq("is_active", true).order("name", { ascending: true }).limit(1000);
+      setCatalogo((data as ProductoCat[]) || []);
+    }
+  }
+
+  function agregarLineaEditar() {
+    const pr = catalogo.find((c) => c.name === editNuevoProd);
+    if (!pr) return;
+    const fijo = Boolean(pr.is_fixed_price_by_piece);
+    const precio = fijo ? Number(pr.fixed_piece_price || pr.price || 0) : Number(pr.price || 0) > 0 ? Number(pr.price) : Number(pr.fixed_piece_price || 0);
+    if (precio <= 0) {
+      alert("Ese producto no tiene precio en el catálogo.");
+      return;
+    }
+    setEditLineas((l) => [...l, { id: null, product: pr.name, cant: "1", price: precio, sale_type: fijo ? "pieza" : "kg", is_fixed_price_piece: fijo, borrar: false }]);
+    setEditNuevoProd("");
+  }
+
+  async function guardarEdicion() {
+    if (!editOrder) return;
+    const vivas = editLineas.filter((l) => !l.borrar);
+    if (vivas.length === 0) {
+      alert("El pedido no puede quedar vacío. Si ya no va, elimínalo.");
+      return;
+    }
+    for (const l of vivas) {
+      const n = Number(l.cant);
+      if (!n || n <= 0 || (l.sale_type === "pieza" && !Number.isInteger(n))) {
+        alert(`Revisa la cantidad de ${l.product}.`);
+        return;
+      }
+    }
+    setEditGuardando(true);
+    const supabase = getSupabaseClient();
+    try {
+      // Que nadie lo haya tomado mientras tanto
+      const { data: fresco } = await supabase.from("orders").select("status, butcher_name, payment_status, discount_percent").eq("id", editOrder.id).maybeSingle();
+      if (!fresco || fresco.status !== "nuevo" || fresco.butcher_name || fresco.payment_status === "pagado") {
+        alert("Este pedido ya lo tomó un carnicero o ya se cobró. Ya no se puede editar desde aquí.");
+        setEditGuardando(false);
+        setEditOrder(null);
+        loadOrders();
+        return;
+      }
+
+      for (const l of editLineas) {
+        const n = Number(l.cant);
+        if (l.id && l.borrar) {
+          await supabase.from("order_items").delete().eq("id", l.id).eq("order_id", editOrder.id);
+        } else if (l.id) {
+          const cambio = l.sale_type === "pieza" ? { quantity: n } : { kilos: Number(n.toFixed(3)) };
+          const { error } = await supabase.from("order_items").update(cambio).eq("id", l.id).eq("order_id", editOrder.id);
+          if (error) throw error;
+        } else if (!l.borrar) {
+          const { error } = await supabase.from("order_items").insert({
+            order_id: editOrder.id,
+            product: l.product,
+            kilos: l.sale_type === "pieza" ? 0 : Number(n.toFixed(3)),
+            quantity: l.sale_type === "pieza" ? n : null,
+            price: Number(l.price.toFixed(2)),
+            sale_type: l.sale_type,
+            is_fixed_price_piece: l.is_fixed_price_piece,
+          });
+          if (error) throw error;
+        }
+      }
+
+      // Si el pedido lleva descuento de mayoreo, se recalcula sobre lo que sí admite descuento
+      const pct = Number(fresco.discount_percent || 0);
+      const cambiosOrden: Record<string, unknown> = { notes: editNotas.trim() || null };
+      if (pct > 0) {
+        const nombres = Array.from(new Set(vivas.map((l) => l.product)));
+        const { data: prods } = await supabase.from("products").select("name, is_excluded_from_discount").in("name", nombres);
+        const excl = new Set(((prods as { name: string; is_excluded_from_discount: boolean | null }[]) || []).filter((x) => x.is_excluded_from_discount).map((x) => x.name));
+        const base = vivas.reduce((a, l) => {
+          if (excl.has(l.product)) return a;
+          // Por pieza sin precio fijo todavía no tiene peso: no entra al descuento hasta pesarse
+          if (l.sale_type === "pieza" && !l.is_fixed_price_piece) return a;
+          return a + Number(l.cant) * l.price;
+        }, 0);
+        cambiosOrden.discount_amount = Number((base * (pct / 100)).toFixed(2));
+      }
+      const { error: errOrden } = await supabase.from("orders").update(cambiosOrden).eq("id", editOrder.id);
+      if (errOrden) throw errOrden;
+
+      setEditOrder(null);
+      loadOrders();
+    } catch (e) {
+      console.log(e);
+      alert("No se pudo guardar todo el cambio. Revisa el pedido antes de continuar.");
+      loadOrders();
+    }
+    setEditGuardando(false);
   }
 
   function startEditDate(o: Order) {
@@ -635,6 +764,16 @@ const [dateDraft, setDateDraft] = useState<string>("");
           </div>
         ) : null}
                 <div style={cardActionsStyle}>
+          {sePuedeEditar(o) && (
+            <button
+              onClick={() => abrirEditar(o)}
+              disabled={changingId === o.id}
+              style={{ padding: "12px 14px", borderRadius: 14, border: "none", fontWeight: 700, background: "rgba(53,92,125,0.14)", color: COLORS.info, cursor: "pointer" }}
+              title="Cambiar cantidades, productos o notas antes de que lo preparen"
+            >
+              ✏️ Editar pedido
+            </button>
+          )}
           {o.payment_status !== "pagado" && (
             <button
               onClick={() => markAsPaid(o.id)}
@@ -687,6 +826,58 @@ const [dateDraft, setDateDraft] = useState<string>("");
 
   return (
     <div style={pageStyle}>
+      {editOrder && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.55)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 12 }}>
+          <div style={{ background: "white", borderRadius: 20, padding: 20, width: "min(560px, 100%)", maxHeight: "92vh", overflowY: "auto", display: "flex", flexDirection: "column", gap: 12 }}>
+            <div style={{ fontSize: 20, fontWeight: 800, color: COLORS.text }}>Editar pedido de {editOrder.customer_name}</div>
+            <div style={{ fontSize: 13, color: COLORS.muted }}>Solo se puede editar mientras nadie lo ha empezado a preparar.</div>
+
+            {editLineas.map((l, idx) => (
+              <div key={l.id || `n${idx}`} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", borderRadius: 12, background: l.borrar ? "rgba(180,35,24,0.06)" : COLORS.bgSoft, opacity: l.borrar ? 0.55 : 1 }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, color: COLORS.text, textDecoration: l.borrar ? "line-through" : "none" }}>{l.product}</div>
+                  <div style={{ fontSize: 12, color: COLORS.muted }}>${l.price.toFixed(2)} {l.is_fixed_price_piece ? "c/u" : "por kg"}{l.id ? "" : " · nuevo"}</div>
+                </div>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min={0}
+                  step={l.sale_type === "pieza" ? 1 : 0.25}
+                  value={l.cant}
+                  disabled={l.borrar}
+                  onChange={(e) => setEditLineas((arr) => arr.map((x, k) => (k === idx ? { ...x, cant: e.target.value } : x)))}
+                  style={{ width: 84, padding: "10px 8px", borderRadius: 10, border: `1px solid ${COLORS.border}`, fontSize: 16, fontWeight: 700, textAlign: "right" }}
+                />
+                <span style={{ width: 30, fontSize: 13, color: COLORS.muted }}>{l.sale_type === "pieza" ? "pza" : "kg"}</span>
+                <button
+                  onClick={() => setEditLineas((arr) => (l.id ? arr.map((x, k) => (k === idx ? { ...x, borrar: !x.borrar } : x)) : arr.filter((_, k) => k !== idx)))}
+                  style={{ padding: "8px 10px", borderRadius: 10, border: "none", fontWeight: 700, fontSize: 13, background: "rgba(180,35,24,0.10)", color: COLORS.danger, cursor: "pointer" }}
+                >
+                  {l.borrar ? "Deshacer" : "Quitar"}
+                </button>
+              </div>
+            ))}
+
+            <div style={{ display: "flex", gap: 8 }}>
+              <select value={editNuevoProd} onChange={(e) => setEditNuevoProd(e.target.value)} style={{ flex: 1, minWidth: 0, padding: "10px 8px", borderRadius: 10, border: `1px solid ${COLORS.border}`, fontSize: 15 }}>
+                <option value="">+ Agregar producto…</option>
+                {catalogo.map((c) => (
+                  <option key={c.name} value={c.name}>{c.name}</option>
+                ))}
+              </select>
+              <button onClick={agregarLineaEditar} disabled={!editNuevoProd} style={{ padding: "10px 14px", borderRadius: 10, border: "none", fontWeight: 800, background: COLORS.primary, color: "white", cursor: editNuevoProd ? "pointer" : "not-allowed", opacity: editNuevoProd ? 1 : 0.5 }}>Agregar</button>
+            </div>
+
+            <label style={{ fontSize: 13, fontWeight: 700, color: COLORS.text }}>Notas del pedido</label>
+            <textarea value={editNotas} onChange={(e) => setEditNotas(e.target.value)} rows={4} style={{ padding: 10, borderRadius: 10, border: `1px solid ${COLORS.border}`, fontSize: 15, fontFamily: "inherit", resize: "vertical" }} />
+
+            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", flexWrap: "wrap" }}>
+              <button onClick={() => setEditOrder(null)} disabled={editGuardando} style={{ padding: "12px 16px", borderRadius: 12, border: `1px solid ${COLORS.border}`, background: "white", color: COLORS.muted, fontWeight: 700, cursor: "pointer" }}>Cancelar</button>
+              <button onClick={guardarEdicion} disabled={editGuardando} style={{ padding: "12px 18px", borderRadius: 12, border: "none", background: COLORS.primary, color: "white", fontWeight: 800, cursor: editGuardando ? "not-allowed" : "pointer", opacity: editGuardando ? 0.6 : 1 }}>{editGuardando ? "Guardando…" : "Guardar cambios"}</button>
+            </div>
+          </div>
+        </div>
+      )}
       <div style={glowTopLeft} />
       <div style={glowTopRight} />
 

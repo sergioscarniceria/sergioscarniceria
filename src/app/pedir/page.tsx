@@ -99,12 +99,12 @@ const REGALO = { producto: "Pastor", kilos: 0.5 };
 const MONTO_PARA_REGALO = 6000;
 const MARCA_WEB = "tienda en línea";
 // Puntos: 1 punto por cada $100 de compra; cada punto vale $1. Solo se canjean por estos regalos.
-const CANJES: { nombre: string; puntos: number }[] = [
-  { nombre: "Sal ahumada de la casa", puntos: 70 },
-  { nombre: "Sal de vino tinto de la casa", puntos: 70 },
-  { nombre: "½ kg de pastor", puntos: 80 },
-  { nombre: "¼ kg de tocino premium", puntos: 160 },
-  { nombre: "½ kg de carrillera", puntos: 170 },
+const CANJES: { nombre: string; puntos: number; producto: string }[] = [
+  { nombre: "Sal ahumada de la casa", puntos: 70, producto: "Sal Ahumada de la casa" },
+  { nombre: "Sal de vino tinto de la casa", puntos: 70, producto: "Sal de Vino Tinto de la casa" },
+  { nombre: "½ kg de pastor", puntos: 80, producto: "Pastor" },
+  { nombre: "¼ kg de tocino premium", puntos: 160, producto: "Tocino Premium" },
+  { nombre: "½ kg de carrillera", puntos: 170, producto: "Carrillera" },
 ];
 const MARCA_LEALTAD = "REGALO LEALTAD";
 const MINIMO_REGALO = 500; // compra mínima (aprox.) para llevarse el regalo
@@ -355,7 +355,7 @@ export default function PedirPage() {
   const [direccionGuardada, setDireccionGuardada] = useState("");
   const [pedidosApp, setPedidosApp] = useState<OrderRow[]>([]);
 
-  const [vista, setVista] = useState<"inicio" | "carrito" | "pedidos" | "cuenta" | "recetas" | "promos" | "listo">("inicio");
+  const [vista, setVista] = useState<"inicio" | "carrito" | "pedidos" | "cuenta" | "recetas" | "promos" | "regalos" | "listo">("inicio");
   const [categoria, setCategoria] = useState<string | null>(null);
   const [busqueda, setBusqueda] = useState("");
   const [detalle, setDetalle] = useState<Product | null>(null);
@@ -960,7 +960,9 @@ export default function PedirPage() {
         ) : vista === "listo" && ultimo ? (
           <Listo ultimo={ultimo} zona={zona} onSeguir={() => setVista("inicio")} onPedidos={() => setVista("cuenta")} />
         ) : vista === "promos" ? (
-          <Promos onIr={(a) => { setVista(a === "cuenta" ? "cuenta" : "inicio"); window.scrollTo(0, 0); }} />
+          <Promos onIr={(a) => { setVista(a === "cuenta" ? "cuenta" : a === "regalos" ? "regalos" : "inicio"); window.scrollTo(0, 0); }} />
+        ) : vista === "regalos" ? (
+          <Regalos customerId={customerId} buscar={prod} onVolver={() => { setVista("promos"); window.scrollTo(0, 0); }} onEntrar={() => setShowLogin("menu")} />
         ) : vista === "recetas" ? (
           <Recetas
             buscar={(m) => products.find((p) => p.name.toLowerCase().includes(m.toLowerCase()))}
@@ -1155,7 +1157,7 @@ export default function PedirPage() {
                   ["recetas", "Recetas"],
                   ["cuenta", "Mi cuenta"],
                 ] as const).map(([id, label]) => {
-                  const activo = (id === "inicio" && vista === "inicio") || (id === "recetas" && vista === "recetas") || (id === "promos" && vista === "promos") || (id === "cuenta" && (vista === "cuenta" || vista === "pedidos"));
+                  const activo = (id === "inicio" && vista === "inicio") || (id === "recetas" && vista === "recetas") || (id === "promos" && (vista === "promos" || vista === "regalos")) || (id === "cuenta" && (vista === "cuenta" || vista === "pedidos"));
                   return (
                     <button
                       key={id}
@@ -2522,6 +2524,56 @@ function Promos({ onIr }: { onIr: (a: string) => void }) {
           </div>
         );
       })}
+    </div>
+  );
+}
+
+// Regalos por puntos: solo los productos que se pueden canjear y cuántos puntos pide cada uno.
+function Regalos({ customerId, buscar, onVolver, onEntrar }: { customerId: string | null; buscar: (nombre: string) => Product | undefined; onVolver: () => void; onEntrar: () => void }) {
+  const supabase = getSupabaseClient();
+  const [puntos, setPuntos] = useState<number | null>(null);
+  useEffect(() => {
+    if (!customerId) { setPuntos(null); return; }
+    (async () => {
+      const { data } = await supabase.from("loyalty_accounts").select("points_balance").eq("customer_id", customerId).maybeSingle();
+      setPuntos(Number(data?.points_balance || 0));
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customerId]);
+
+  return (
+    <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 14 }}>
+      <button onClick={onVolver} style={{ alignSelf: "flex-start", border: 0, background: "none", padding: 0, color: C.primary, fontWeight: 700, cursor: "pointer", minHeight: 32 }}>‹ Promociones</button>
+      <h1 style={{ margin: 0, fontSize: 24, fontWeight: 800 }}>Quiero mi regalo</h1>
+      <div style={{ background: C.primary, color: "#fff", borderRadius: 16, padding: 16 }}>
+        {customerId ? (
+          <>
+            <div style={{ fontSize: 13, opacity: 0.9, fontWeight: 600 }}>Tus puntos</div>
+            <div style={{ fontSize: 34, fontWeight: 900, lineHeight: 1.1 }}>{puntos === null ? "…" : puntos.toLocaleString("es-MX")}</div>
+          </>
+        ) : (
+          <>
+            <div style={{ fontSize: 16, fontWeight: 800 }}>Entra para ver tus puntos</div>
+            <button onClick={onEntrar} style={{ marginTop: 10, minHeight: 44, padding: "0 18px", borderRadius: 22, border: 0, background: "#fff", color: C.primary, fontWeight: 800, cursor: "pointer" }}>Iniciar sesión</button>
+          </>
+        )}
+        <div style={{ fontSize: 13, opacity: 0.9, marginTop: 8 }}>Ganas 1 punto por cada $100 que compras.</div>
+      </div>
+      {CANJES.map((g) => {
+        const p = buscar(g.producto);
+        const alcanza = puntos !== null && puntos >= g.puntos;
+        return (
+          <div key={g.nombre} style={{ background: C.card, borderRadius: 16, border: `1px solid ${alcanza ? C.green : C.line}`, padding: 12, display: "flex", alignItems: "center", gap: 12 }}>
+            <Foto p={p} size={76} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontWeight: 800, fontSize: 16 }}>{g.nombre}</div>
+              <div style={{ fontSize: 22, fontWeight: 900, color: C.primary, lineHeight: 1.2 }}>{g.puntos} <span style={{ fontSize: 14, fontWeight: 700 }}>puntos</span></div>
+              {puntos !== null && <div style={{ fontSize: 13, fontWeight: 700, color: alcanza ? C.green : C.muted }}>{alcanza ? "Ya te alcanza" : `Te faltan ${g.puntos - puntos} puntos`}</div>}
+            </div>
+          </div>
+        );
+      })}
+      <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.5 }}>Muy pronto podrás canjearlos desde aquí. No dan puntos la carne para barbacoa, las compras con descuento ni los clientes de mayoreo.</div>
     </div>
   );
 }
