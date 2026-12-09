@@ -14,7 +14,7 @@ const fechaLarga = (d: Date) => d.toLocaleDateString("es-MX", { timeZone: "Ameri
  * Ticket a crédito con pagaré, en PDF. Se abre con la liga que se manda por WhatsApp
  * para que el cliente lo firme y lo regrese. El id es imposible de adivinar.
  */
-export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return new Response("No encontrado", { status: 404 });
 
@@ -47,6 +47,21 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     doc.text(izq, M, y); doc.text(der, W - M, y, { align: "right" }); y += tam * 0.55;
   };
   const salto = (alto: number) => { if (y + alto > 262) { doc.addPage(); y = 22; } };
+
+  // Logo de la carnicería (si por algo no carga, el PDF sale igual con el nombre)
+  try {
+    const r = await fetch(new URL("/logo.png", req.url), { cache: "force-cache" });
+    if (r.ok) {
+      const dataUrl = `data:image/png;base64,${Buffer.from(await r.arrayBuffer()).toString("base64")}`;
+      const prop = doc.getImageProperties(dataUrl);
+      const ancho = 40;
+      const alto = (ancho * prop.height) / prop.width;
+      doc.addImage(dataUrl, "PNG", (W - ancho) / 2, 10, ancho, alto);
+      y = 10 + alto + 7;
+    }
+  } catch {
+    /* sin logo */
+  }
 
   doc.setFont("helvetica", "bold"); doc.setFontSize(18);
   doc.text("SERGIO'S CARNICERÍA", W / 2, y, { align: "center" }); y += 6;
