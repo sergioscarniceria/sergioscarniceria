@@ -94,6 +94,9 @@ export default function NuevoPagoCxcPage() {
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("efectivo");
   const [reference, setReference] = useState("");
   const [notes, setNotes] = useState("");
+  // Caja de este equipo: se muestra para que quien cobra vea a qué cajón entra el abono
+  const [cajaAqui, setCajaAqui] = useState<number | null>(null);
+  useEffect(() => { setCajaAqui(getCaja()); }, []);
   // Último abono guardado, para poder mandar su recibo por WhatsApp
   const [ultimoAbono, setUltimoAbono] = useState<{ id: string; nombre: string; telefono: string | null; monto: number; saldo: number } | null>(null);
 
@@ -458,7 +461,14 @@ if (cashMovementError) {
       <div style={shellStyle}>
         <div style={topBarStyle}>
           <div>
-            <h1 style={{ margin: 0, color: COLORS.text }}>Registrar pago CxC</h1>
+            <h1 style={{ margin: 0, color: COLORS.text }}>
+              Registrar pago CxC{" "}
+              {cajaAqui && (
+                <span style={{ fontSize: 14, fontWeight: 800, padding: "4px 10px", borderRadius: 999, background: cajaAqui === 2 ? "#1f5c3b" : "rgba(92,27,17,0.10)", color: cajaAqui === 2 ? "#fff" : COLORS.text, verticalAlign: "middle" }}>
+                  Entra a la Caja {cajaAqui}
+                </span>
+              )}
+            </h1>
             <p style={{ margin: "6px 0 0 0", color: COLORS.muted }}>
               Aplica un abono a un cliente con crédito
             </p>
