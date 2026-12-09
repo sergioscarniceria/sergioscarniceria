@@ -37,7 +37,7 @@ export async function enviarPorWhatsApp(telefono: Promise<string | null | undefi
 
 export function textoTicket(p: { nombre?: string | null; folio: string; total: number; ids: string[] }): string {
   const nombre = (p.nombre || "").trim().split(" ")[0];
-  const saludo = nombre && nombre.toUpperCase() !== "MOSTRADOR" ? `Hola ${nombre}, ` : "Hola, ";
+  const saludo = nombre && !["MOSTRADOR", "PUBLICO", "PÚBLICO"].includes(nombre.toUpperCase()) ? `Hola ${nombre}, ` : "Hola, ";
   const ligas = p.ids.map((id) => `${SITIO}/ticket/${id}`).join("\n");
   return `${saludo}gracias por tu compra en Sergio's Carnicería 🥩\n\nTicket ${p.folio} · Total $${Math.ceil(p.total).toLocaleString("es-MX")}\n\nVe tu ticket aquí:\n${ligas}`;
 }

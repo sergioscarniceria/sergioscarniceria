@@ -281,6 +281,8 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
   const [discountMode, setDiscountMode] = useState<"none" | "percent" | "amount">("none");
   const [discountValue, setDiscountValue] = useState("");
   const [showPrintTicket, setShowPrintTicket] = useState(false);
+  // Venta manual recién registrada: aviso con opción de mandar el ticket por WhatsApp
+  const [ventaManualLista, setVentaManualLista] = useState<{ id: string; customerId: string | null; nombre: string; total: number; recibido: number; metodo: string } | null>(null);
   // Con cuánto pagó el cliente y su cambio: se queda a la vista después de cobrar
   const [pagoInfo, setPagoInfo] = useState<{ recibido: number; cambio: number } | null>(null);
   const [showCreditPrint, setShowCreditPrint] = useState(false);
@@ -443,6 +445,11 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
     if (!customerId) return null;
     const { data } = await supabase.from("customers").select("phone").eq("id", customerId).maybeSingle();
     return (data?.phone as string | null) || null;
+  }
+
+  async function celularDePedido(orderId: string): Promise<string | null> {
+    const { data } = await supabase.from("orders").select("customer_id").eq("id", orderId).maybeSingle();
+    return celularDeCliente((data?.customer_id as string | null) || null);
   }
 
   const scanBufferRef = useRef("");
@@ -2574,7 +2581,17 @@ if (cashError) {
     console.log("Error al imprimir ticket manual:", printErr);
   }
 
-  alert("Venta manual registrada");
+  {
+    const totalVenta = moneyRound(Math.max(0, manualLines.reduce((a, l) => a + Number(l.kilos || 0) * Number(l.price || 0), 0) - manualDiscountAmount));
+    setVentaManualLista({
+      id: orderData.id,
+      customerId: customerId || null,
+      nombre: cleanCustomerName,
+      total: totalVenta,
+      recibido: method === "efectivo" ? moneyRound(Number(manualCashReceived || 0)) : 0,
+      metodo: method,
+    });
+  }
 
   clearManualSale();
   await loadData();
@@ -4947,6 +4964,39 @@ if (cashError) {
           </div>
         ) : null}
 
+        {/* Venta manual registrada: total, cambio y envío del ticket por WhatsApp */}
+        {ventaManualLista && (
+          <div style={printOverlayStyle}>
+            <div style={{ ...printModalStyle, maxWidth: 420, display: "grid", gap: 12 }}>
+              <div style={{ fontSize: 22, fontWeight: 900, color: COLORS.text }}>✅ Venta manual registrada</div>
+              <div style={{ color: COLORS.muted }}>{ventaManualLista.nombre} · {ticketFolio(ventaManualLista.id)}</div>
+              <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 900, fontSize: 20, color: COLORS.text }}>
+                <span>TOTAL</span><span>${money(ventaManualLista.total)}</span>
+              </div>
+              {ventaManualLista.recibido > 0 && (
+                <>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, color: COLORS.text }}>
+                    <span>PAGADO CON</span><span>${money(ventaManualLista.recibido)}</span>
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 900, fontSize: 22, padding: "8px 10px", borderRadius: 8, background: "#e8f3ec", color: "#1f5c3b" }}>
+                    <span>CAMBIO</span><span>${money(Math.max(0, ventaManualLista.recibido - ventaManualLista.total))}</span>
+                  </div>
+                </>
+              )}
+              <button
+                onClick={() => {
+                  const v = ventaManualLista;
+                  enviarPorWhatsApp(celularDeCliente(v.customerId), textoTicket({ nombre: v.nombre, folio: ticketFolio(v.id), total: v.total, ids: [v.id] }));
+                }}
+                style={successButtonStyle}
+              >
+                📲 Enviar ticket por WhatsApp
+              </button>
+              <button onClick={() => setVentaManualLista(null)} style={secondaryActionButtonStyle}>Cerrar</button>
+            </div>
+          </div>
+        )}
+
         {/* Modal ticket crédito con pagaré — global, funciona desde cualquier tab */}
         {showCreditPrint && creditPrintTicket && (
           <div style={printOverlayStyle}>
@@ -4960,6 +5010,18 @@ if (cashError) {
                   style={successButtonStyle}
                 >
                   Imprimir pagaré
+                </button>
+                <button
+                  onClick={() => {
+                    if (!creditPrintTicket) return;
+                    enviarPorWhatsApp(
+                      celularDePedido(creditPrintTicket.folio),
+                      textoTicket({ nombre: creditPrintTicket.customerName, folio: ticketFolio(creditPrintTicket.folio), total: Number(creditPrintTicket.total || 0), ids: [creditPrintTicket.folio] }) + "\n\nQuedó a crédito."
+                    );
+                  }}
+                  style={secondaryActionButtonStyle}
+                >
+                  📲 WhatsApp
                 </button>
                 <button
                   onClick={() => {
