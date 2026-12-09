@@ -465,7 +465,7 @@ if (cashMovementError) {
               Registrar pago CxC{" "}
               {cajaAqui && (
                 <span style={{ fontSize: 14, fontWeight: 800, padding: "4px 10px", borderRadius: 999, background: cajaAqui === 2 ? "#1f5c3b" : "rgba(92,27,17,0.10)", color: cajaAqui === 2 ? "#fff" : COLORS.text, verticalAlign: "middle" }}>
-                  Entra a la Caja {cajaAqui}
+                  Esta es la Caja {cajaAqui}
                 </span>
               )}
             </h1>
