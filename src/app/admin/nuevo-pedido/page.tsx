@@ -272,7 +272,23 @@ export default function NuevoPedidoPage() {
     setNewCustomerAddress("");
   }
 
-      function addProduct(product: Product, mode: "kg" | "half" | "money" | "piece" | "custom") {
+      // Productos de precio fijo por pieza (queso Oaxaca, hielo, refrescos): se agregan por piezas, sin preguntar kilos.
+  function agregarPiezasFijas(product: Product, quantity: number) {
+    setCart((prev) => [
+      ...prev,
+      {
+        name: product.name,
+        price: Number(product.fixed_piece_price || 0),
+        sale_type: "pieza",
+        kilos: 0,
+        quantity,
+        is_fixed_price_piece: true,
+        is_excluded_from_discount: Boolean(product.is_excluded_from_discount),
+      },
+    ]);
+  }
+
+  function addProduct(product: Product, mode: "kg" | "half" | "money" | "piece" | "custom") {
     if (!selectedCustomer) {
       alert("Primero selecciona un cliente");
       return;
@@ -1110,12 +1126,20 @@ export default function NuevoPedidoPage() {
                             <div style={{ color: COLORS.primary, fontWeight: 800, marginTop: 4 }}>
                               ${Math.ceil(getPrice(product))}
                               <span style={{ color: COLORS.muted, fontWeight: 600, fontSize: 13 }}>
-                                {" "}/ {product.sale_type === "pieza" ? "pza" : "kg"}
+                                {" "}/ {product.sale_type === "pieza" || Number(product.fixed_piece_price || 0) > 0 ? "pza" : "kg"}
                               </span>
                             </div>
                           </div>
 
                           <div className="prod-btns" style={productButtonsWrapStyle}>
+                            {Number(product.fixed_piece_price || 0) > 0 ? (
+                            <>
+                              <button onClick={() => agregarPiezasFijas(product, 1)} style={miniLightButtonStyle}>+1 pza</button>
+                              <button onClick={() => agregarPiezasFijas(product, 2)} style={miniLightButtonStyle}>+2 pzas</button>
+                              <button onClick={() => addProduct(product, "piece")} style={miniDarkButtonStyle}>Otra cant.</button>
+                            </>
+                          ) : (
+                            <>
                             <button onClick={() => addProduct(product, "kg")} style={miniLightButtonStyle}>
                               +1 kg
                             </button>
@@ -1131,6 +1155,8 @@ export default function NuevoPedidoPage() {
                             <button onClick={() => addProduct(product, "money")} style={miniDarkButtonStyle}>
                               $
                             </button>
+                            </>
+                          )}
                           </div>
                         </div>
                       ))}
@@ -1164,6 +1190,14 @@ export default function NuevoPedidoPage() {
                         </div>
 
                                                 <div style={productButtonsWrapStyle}>
+                          {Number(product.fixed_piece_price || 0) > 0 ? (
+                            <>
+                              <button onClick={() => agregarPiezasFijas(product, 1)} style={miniLightButtonStyle}>+1 pza</button>
+                              <button onClick={() => agregarPiezasFijas(product, 2)} style={miniLightButtonStyle}>+2 pzas</button>
+                              <button onClick={() => addProduct(product, "piece")} style={miniDarkButtonStyle}>Otra cant.</button>
+                            </>
+                          ) : (
+                            <>
                           <button onClick={() => addProduct(product, "kg")} style={miniLightButtonStyle}>
                             +1 kg
                           </button>
@@ -1176,6 +1210,8 @@ export default function NuevoPedidoPage() {
                           <button onClick={() => addProduct(product, "money")} style={miniDarkButtonStyle}>
                             $
                           </button>
+                          </>
+                          )}
                         </div>
                       </div>
                     ))}
