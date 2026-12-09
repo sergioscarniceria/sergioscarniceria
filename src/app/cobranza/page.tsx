@@ -10,7 +10,7 @@ import { verificarCodigoEmpleado } from "@/lib/verificar-codigo";
 import { resilientQuery } from "@/lib/resilience";
 import { logAudit } from "@/lib/audit-log";
 import QrScanner from "@/components/QrScanner";
-import { enviarPorWhatsApp, textoTicket } from "@/lib/whatsappEnvio";
+import { enviarPorWhatsApp, textoTicket, textoPagare } from "@/lib/whatsappEnvio";
 import { getCaja } from "@/lib/caja";
 import { smartPrintTicket, smartPrintCreditTicket, openCashDrawer, type TicketData } from "@/lib/printer";
 import PrinterButton from "@/components/PrinterButton";
@@ -450,6 +450,23 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
   async function celularDePedido(orderId: string): Promise<string | null> {
     const { data } = await supabase.from("orders").select("customer_id").eq("id", orderId).maybeSingle();
     return celularDeCliente((data?.customer_id as string | null) || null);
+  }
+
+  // Si el celular se tuvo que pedir, se guarda en el cliente (solo si no tenía uno; nunca se pisa).
+  function guardarCelular(customerId?: string | null) {
+    return async (tel: string) => {
+      if (!customerId) return;
+      const { data } = await supabase.from("customers").select("phone").eq("id", customerId).maybeSingle();
+      if (data && !String(data.phone || "").replace(/\D/g, "")) {
+        await supabase.from("customers").update({ phone: tel }).eq("id", customerId);
+      }
+    };
+  }
+  function guardarCelularDePedido(orderId: string) {
+    return async (tel: string) => {
+      const { data } = await supabase.from("orders").select("customer_id").eq("id", orderId).maybeSingle();
+      await guardarCelular((data?.customer_id as string | null) || null)(tel);
+    };
   }
 
   const scanBufferRef = useRef("");
@@ -4160,7 +4177,8 @@ if (cashError) {
                                     folio: ticketFolio(selectedTicket.id) + (extraTickets.length > 0 ? ` +${extraTickets.length}` : ""),
                                     total: combinedFinalTotal(),
                                     ids: [selectedTicket.id, ...extraTickets.map((t) => t.id)],
-                                  })
+                                  }),
+                                  guardarCelular(selectedTicket.customer_id)
                                 );
                               }}
                               style={secondaryActionButtonStyle}
@@ -4913,9 +4931,13 @@ if (cashError) {
                         onClick={() => {
                           if (!historialTicket) return;
                           const totalW = moneyRound(Math.max(0, ticketTotal(historialTicket) - Number(historialTicket.discount_amount || 0)));
+                          const esCredito = ["credito", "credito_autorizado"].includes(String(historialTicket.payment_status || ""));
                           enviarPorWhatsApp(
                             celularDeCliente(historialTicket.customer_id),
-                            textoTicket({ nombre: historialTicket.customer_name, folio: ticketFolio(historialTicket.id), total: totalW, ids: [historialTicket.id] })
+                            esCredito
+                              ? textoPagare({ nombre: historialTicket.customer_name, folio: ticketFolio(historialTicket.id), total: totalW, id: historialTicket.id })
+                              : textoTicket({ nombre: historialTicket.customer_name, folio: ticketFolio(historialTicket.id), total: totalW, ids: [historialTicket.id] }),
+                            guardarCelular(historialTicket.customer_id)
                           );
                         }}
                         style={secondaryActionButtonStyle}
@@ -4986,7 +5008,7 @@ if (cashError) {
               <button
                 onClick={() => {
                   const v = ventaManualLista;
-                  enviarPorWhatsApp(celularDeCliente(v.customerId), textoTicket({ nombre: v.nombre, folio: ticketFolio(v.id), total: v.total, ids: [v.id] }));
+                  enviarPorWhatsApp(celularDeCliente(v.customerId), textoTicket({ nombre: v.nombre, folio: ticketFolio(v.id), total: v.total, ids: [v.id] }), guardarCelular(v.customerId));
                 }}
                 style={successButtonStyle}
               >
@@ -5014,14 +5036,18 @@ if (cashError) {
                 <button
                   onClick={() => {
                     if (!creditPrintTicket) return;
+                    // qrData trae el id real del pedido (folio es el texto corto TK-…)
+                    const idPedido = String(creditPrintTicket.qrData || "");
+                    if (!idPedido) { alert("No se encontró el pedido de este pagaré."); return; }
                     enviarPorWhatsApp(
-                      celularDePedido(creditPrintTicket.folio),
-                      textoTicket({ nombre: creditPrintTicket.customerName, folio: ticketFolio(creditPrintTicket.folio), total: Number(creditPrintTicket.total || 0), ids: [creditPrintTicket.folio] }) + "\n\nQuedó a crédito."
+                      celularDePedido(idPedido),
+                      textoPagare({ nombre: creditPrintTicket.customerName, folio: ticketFolio(idPedido), total: Number(creditPrintTicket.total || 0), id: idPedido }),
+                      guardarCelularDePedido(idPedido)
                     );
                   }}
                   style={secondaryActionButtonStyle}
                 >
-                  📲 WhatsApp
+                  📲 Mandar pagaré por WhatsApp
                 </button>
                 <button
                   onClick={() => {

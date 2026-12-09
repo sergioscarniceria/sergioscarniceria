@@ -97,7 +97,7 @@ export default function NuevoPagoCxcPage() {
   const [cajaAqui, setCajaAqui] = useState<number | null>(null);
   useEffect(() => { setCajaAqui(getCaja()); }, []);
   // Último abono guardado, para poder mandar su recibo por WhatsApp
-  const [ultimoAbono, setUltimoAbono] = useState<{ id: string; nombre: string; telefono: string | null; monto: number; saldo: number } | null>(null);
+  const [ultimoAbono, setUltimoAbono] = useState<{ id: string; clienteId: string; nombre: string; telefono: string | null; monto: number; saldo: number } | null>(null);
 
   useEffect(() => {
     loadCustomers();
@@ -425,7 +425,7 @@ export default function NuevoPagoCxcPage() {
       newTotalBalance,
     }, receiptWin);
 
-    setUltimoAbono({ id: paymentData.id, nombre: selectedCustomer.name, telefono: selectedCustomer.phone || null, monto: paymentAmount, saldo: newTotalBalance });
+    setUltimoAbono({ id: paymentData.id, clienteId: selectedCustomer.id, nombre: selectedCustomer.name, telefono: selectedCustomer.phone || null, monto: paymentAmount, saldo: newTotalBalance });
     alert("Pago registrado y aplicado correctamente");
 
     clearForm();
@@ -456,7 +456,11 @@ export default function NuevoPagoCxcPage() {
           <div style={{ fontWeight: 700, color: "#1f5c3b" }}>Abono de {ultimoAbono.nombre} guardado: ${Math.ceil(ultimoAbono.monto).toLocaleString("es-MX")}</div>
           <div style={{ display: "flex", gap: 8 }}>
             <button
-              onClick={() => enviarPorWhatsApp(ultimoAbono.telefono, textoAbono({ nombre: ultimoAbono.nombre, monto: ultimoAbono.monto, saldo: ultimoAbono.saldo, id: ultimoAbono.id }))}
+              onClick={() => enviarPorWhatsApp(ultimoAbono.telefono, textoAbono({ nombre: ultimoAbono.nombre, monto: ultimoAbono.monto, saldo: ultimoAbono.saldo, id: ultimoAbono.id }), async (tel) => {
+                // El celular se pidió porque el cliente no tenía: se le deja guardado (nunca se pisa uno existente).
+                const { data } = await supabase.from("customers").select("phone").eq("id", ultimoAbono.clienteId).maybeSingle();
+                if (data && !String(data.phone || "").replace(/\D/g, "")) await supabase.from("customers").update({ phone: tel }).eq("id", ultimoAbono.clienteId);
+              })}
               style={{ padding: "12px 16px", borderRadius: 12, border: "none", background: "#1f7a4d", color: "white", fontWeight: 800, cursor: "pointer" }}
             >
               📲 Mandar recibo por WhatsApp
