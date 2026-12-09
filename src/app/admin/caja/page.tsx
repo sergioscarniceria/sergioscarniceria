@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { getSupabaseClient } from "@/lib/supabase";
 import { verificarCodigoEmpleado } from "@/lib/verificar-codigo";
 import { getCaja, setCajaEquipo, otraCaja, esClaveAdmin, type NumCaja } from "@/lib/caja";
+import { getModoWhatsApp, setModoWhatsApp, type ModoWhatsApp } from "@/lib/whatsappEnvio";
 import * as XLSX from "xlsx";
 import { printCashCut, smartPrintTicket, type CashCutData, type TicketData } from "@/lib/printer";
 import { logAudit } from "@/lib/audit-log";
@@ -366,6 +367,8 @@ export default function CajaPage() {
     alert(`Estás viendo la Caja ${cajaVista}, pero esta computadora es la Caja ${cajaEquipo}.\n\nPara registrar algo, regresa a la pestaña de la Caja ${cajaEquipo}.`);
     return true;
   }
+  // Cómo manda WhatsApp este equipo: app instalada (sin ventanas nuevas) o WhatsApp Web
+  const [modoWa, setModoWa] = useState<ModoWhatsApp | null>(() => (typeof window !== "undefined" ? getModoWhatsApp() : null));
   const [showTraspaso, setShowTraspaso] = useState(false);
   const [traspasoMonto, setTraspasoMonto] = useState("");
   const [traspasoNota, setTraspasoNota] = useState("");
@@ -2551,6 +2554,13 @@ export default function CajaPage() {
             <button onClick={() => { setTraspasoError(""); setShowTraspaso(true); }} style={btnSec}>💵 Traspaso a Caja {otraCaja(cajaEquipo)}</button>
           )}
           <button onClick={() => { setCambiarCajaError(""); setCambiarCajaPin(""); setShowCambiarCaja(true); }} style={{ ...btnSec, fontSize: 12 }}>⚙️ Cambiar caja de este equipo</button>
+          <button
+            onClick={() => { const nuevo: ModoWhatsApp = modoWa === "app" ? "web" : "app"; setModoWhatsApp(nuevo); setModoWa(nuevo); }}
+            style={{ ...btnSec, fontSize: 12 }}
+            title="App: abre la app de WhatsApp instalada, sin ventanas nuevas. Web: abre WhatsApp Web en una pestaña."
+          >
+            📲 WhatsApp: {modoWa === "app" ? "app instalada" : modoWa === "web" ? "WhatsApp Web" : "sin elegir"} (cambiar)
+          </button>
         </div>
         {soloConsulta && (
           <div style={{ marginBottom: 14, padding: 12, borderRadius: 14, background: "#fff4d6", border: "1px solid #e0b84a", color: "#6b4b00", fontWeight: 700 }}>

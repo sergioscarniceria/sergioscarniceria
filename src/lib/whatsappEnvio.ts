@@ -10,9 +10,35 @@ export function telMX(t?: string | null): string {
 
 export const SITIO = "https://sergioscarniceria.com";
 
+const LLAVE_MODO = "wa_modo";
+export type ModoWhatsApp = "app" | "web";
+
+/** Cómo abre WhatsApp este equipo: en la app instalada (sin ventanas nuevas) o en WhatsApp Web. */
+export function getModoWhatsApp(): ModoWhatsApp | null {
+  try {
+    const v = window.localStorage.getItem(LLAVE_MODO);
+    return v === "app" || v === "web" ? v : null;
+  } catch {
+    return null;
+  }
+}
+export function setModoWhatsApp(m: ModoWhatsApp) {
+  try { window.localStorage.setItem(LLAVE_MODO, m); } catch { /* sin almacenamiento */ }
+}
+
+function esMovil(): boolean {
+  if (typeof navigator === "undefined") return false;
+  // iPad se presenta como Mac: se distingue por la pantalla táctil
+  return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints || 0) > 1;
+}
+
 /**
- * Abre la ventana de inmediato (para que el navegador no la bloquee) y la manda a
- * WhatsApp cuando ya se sabe el celular. Si el cliente no tiene celular, lo pide.
+ * Manda el mensaje por el WhatsApp de este equipo. Si el cliente no tiene celular, lo pide.
+ * - Celular o iPad: abre la app de WhatsApp.
+ * - Computadora en modo "app": abre la app de WhatsApp instalada, directo en el chat del
+ *   cliente y con el mensaje escrito, sin abrir pestañas nuevas.
+ * - Computadora en modo "web": abre WhatsApp Web en una pestaña (WhatsApp no permite
+ *   reutilizar una pestaña que ya estaba abierta).
  */
 export async function enviarPorWhatsApp(
   telefono: Promise<string | null | undefined> | string | null | undefined,
@@ -20,7 +46,24 @@ export async function enviarPorWhatsApp(
   /** Se llama solo cuando el celular se tuvo que pedir, para dejarlo guardado en el cliente. */
   alCapturar?: (tel: string) => void | Promise<void>
 ): Promise<boolean> {
-  const w = window.open("about:blank", "_blank");
+  const movil = esMovil();
+  let modo: ModoWhatsApp = "web";
+  if (!movil) {
+    const guardado = getModoWhatsApp();
+    if (guardado) modo = guardado;
+    else {
+      modo = window.confirm(
+        "¿Esta computadora tiene instalada la app de WhatsApp con el número de la carnicería?\n\n" +
+          "Aceptar: mandar siempre por la app (no abre ventanas nuevas).\n" +
+          "Cancelar: usar WhatsApp Web en una pestaña."
+      ) ? "app" : "web";
+      setModoWhatsApp(modo);
+    }
+  }
+  const enApp = !movil && modo === "app";
+
+  // En pestaña hay que abrirla de inmediato para que el navegador no la bloquee
+  const w = enApp ? null : window.open("about:blank", "_blank");
   let tel = "";
   try {
     tel = telMX(await telefono);
@@ -36,6 +79,15 @@ export async function enviarPorWhatsApp(
   if (!tel) {
     if (w) w.close();
     return false;
+  }
+  if (enApp) {
+    const a = document.createElement("a");
+    a.href = `whatsapp://send?phone=52${tel}&text=${encodeURIComponent(texto)}`;
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    return true;
   }
   const url = `https://wa.me/52${tel}?text=${encodeURIComponent(texto)}`;
   if (w) w.location.href = url;
