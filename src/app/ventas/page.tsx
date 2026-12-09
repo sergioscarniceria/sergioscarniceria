@@ -224,6 +224,13 @@ type HeldSale = {
   items: Item[];
   notes: string;
   created_at: string;
+  // De quién era la venta pausada: cliente elegido y pedido jalado (si lo había)
+  contexto?: {
+    customerMode?: "general" | "existente";
+    selectedCustomerId?: string;
+    pulledOrderId?: string | null;
+    pulledInfo?: { cliente: string; notas: string; origen: string; entrega?: string; repartidor?: string } | null;
+  } | null;
 };
 const [heldSales, setHeldSales] = useState<HeldSale[]>([]);
 const [showHeld, setShowHeld] = useState(false);
@@ -563,11 +570,18 @@ async function holdCurrentSale() {
     employee_name: attendant,
     items: JSON.stringify(items),
     notes: holdNote.trim() || null,
+    contexto: { customerMode, selectedCustomerId, pulledOrderId, pulledInfo },
   });
 
   if (error) { alert("Error: " + error.message); return; }
 
+  // Al pausar, Mostrador regresa a venta de público en general: el siguiente cliente
+  // no hereda el nombre ni el pedido de la venta que se quedó en espera.
   setItems([]);
+  setPulledOrderId(null);
+  setPulledInfo(null);
+  setCustomerMode("general");
+  setSelectedCustomerId("");
   setHoldNote("");
   setShowHoldModal(false);
   loadHeldSales();
@@ -582,6 +596,17 @@ async function resumeHeldSale(sale: HeldSale) {
   const parsedItems = typeof sale.items === "string" ? JSON.parse(sale.items) : sale.items;
   setItems(parsedItems as Item[]);
   setAttendant(sale.employee_name);
+  // Regresa también de quién era: cliente y pedido jalado
+  const ctx = sale.contexto || null;
+  setPulledOrderId(ctx?.pulledOrderId || null);
+  setPulledInfo(ctx?.pulledInfo || null);
+  if (ctx?.customerMode === "existente" && ctx.selectedCustomerId) {
+    setCustomerMode("existente");
+    setSelectedCustomerId(ctx.selectedCustomerId);
+  } else {
+    setCustomerMode("general");
+    setSelectedCustomerId("");
+  }
 
   // Delete held sale
   await supabase.from("held_sales").delete().eq("id", sale.id);
@@ -1368,7 +1393,7 @@ const paidTickets = useMemo(() => {
               return (
                 <div key={sale.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 0", borderBottom: `1px solid ${COLORS.border}` }}>
                   <div>
-                    <div style={{ fontWeight: 700, color: COLORS.text, fontSize: 14 }}>{sale.employee_name} — {(saleItems as Item[]).length} productos</div>
+                    <div style={{ fontWeight: 700, color: COLORS.text, fontSize: 14 }}>{sale.employee_name} — {(saleItems as Item[]).length} productos{sale.contexto?.pulledInfo?.cliente ? ` · Pedido de ${sale.contexto.pulledInfo.cliente}` : ""}</div>
                     <div style={{ color: COLORS.muted, fontSize: 12 }}>${money(saleTotal)} {sale.notes ? `— ${sale.notes}` : ""}</div>
                     <div style={{ color: COLORS.muted, fontSize: 11 }}>{new Date(sale.created_at).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit", timeZone: "America/Mexico_City" })}</div>
                   </div>
