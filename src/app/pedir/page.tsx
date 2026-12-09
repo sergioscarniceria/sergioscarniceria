@@ -158,7 +158,13 @@ const PAGOS: { id: Pago; label: string; sub: string }[] = [
   { id: "mercadopago", label: "Pagar ahora con tarjeta", sub: "Mercado Pago · se cobra el aproximado y la diferencia del peso se ajusta al entregar" },
 ];
 
-const PAQUETES: { id: string; nombre: string; para: string; cocinado?: boolean; items: { p: string; q: number }[] }[] = [
+/** De jueves a domingo (hora de México) los paquetes se anuncian "para este fin de semana". */
+function finDeSemanaCerca(): boolean {
+  const dia = new Intl.DateTimeFormat("en-US", { timeZone: "America/Mexico_City", weekday: "short" }).format(new Date());
+  return ["Thu", "Fri", "Sat", "Sun"].includes(dia);
+}
+
+const PAQUETES: { id: string; nombre: string; para: string; cocinado?: boolean; foto?: string; items: { p: string; q: number }[] }[] = [
   {
     id: "asada4",
     nombre: "Carne asada para 4",
@@ -175,6 +181,7 @@ const PAQUETES: { id: string; nombre: string; para: string; cocinado?: boolean; 
     id: "asada8",
     nombre: "Carne asada para 8",
     para: "El doble, para la reunión",
+    foto: "Costilla para asar", // otra foto que el paquete para 4, para que no parezcan el mismo
     items: [
       { p: "Arrachera", q: 1 },
       { p: "Costilla para asar", q: 1 },
@@ -1318,16 +1325,26 @@ function Inicio(props: InicioProps) {
         </div>
       ) : (
         <>
+          {/* Primero lo que la gente ya conoce y pide; los paquetes van después */}
+          {masPedidos.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <h2 style={h2}>Lo más pedido en Ezequiel Montes</h2>
+              {masPedidos.map((p) => (
+                <Renglon key={p.id} p={p} precio={precio(p)} onDetalle={onDetalle} onAgregar={(q) => { onAgregar(p.name, q); avisar(p.id); }} agregado={agregado === p.id} />
+              ))}
+            </div>
+          )}
+
           {paquetes.length > 0 && (
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-                <h2 style={h2}>Para este fin de semana</h2>
+                <h2 style={h2}>{finDeSemanaCerca() ? "Para este fin de semana" : "Paquetes listos para tu reunión"}</h2>
                 <span style={{ fontSize: 13, color: C.muted }}>A precio de hoy</span>
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10 }}>
                 {paquetes.map((pq) => (
                   <div key={pq.id} style={{ background: C.card, borderRadius: 14, border: `1px solid ${C.line}`, overflow: "hidden", display: "flex", flexDirection: "column" }}>
-                    <Foto p={prod(pq.items[0].p)} alto={90} />
+                    <Foto p={prod(pq.foto || pq.items[0].p) || prod(pq.items[0].p)} alto={90} />
                     <div style={{ padding: 10, display: "flex", flexDirection: "column", gap: 2, flex: 1 }}>
                       <div style={{ fontWeight: 800, fontSize: 14 }}>{pq.nombre}</div>
                       <div style={{ fontSize: 11, fontWeight: 700, color: pq.cocinado ? C.green : C.amberText }}>{pq.cocinado ? "Ya cocinada · lista para servir" : "Carne fresca · tú la cocinas en casa"}</div>
@@ -1350,15 +1367,6 @@ function Inicio(props: InicioProps) {
                   </div>
                 ))}
               </div>
-            </div>
-          )}
-
-          {masPedidos.length > 0 && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              <h2 style={h2}>Lo más pedido en Ezequiel Montes</h2>
-              {masPedidos.map((p) => (
-                <Renglon key={p.id} p={p} precio={precio(p)} onDetalle={onDetalle} onAgregar={(q) => { onAgregar(p.name, q); avisar(p.id); }} agregado={agregado === p.id} />
-              ))}
             </div>
           )}
 
