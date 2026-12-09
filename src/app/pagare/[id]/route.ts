@@ -37,7 +37,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const vence = nota?.due_date ? fechaLarga(new Date(`${nota.due_date}T12:00:00-06:00`)) : null;
   const cliente = String(o.customer_name || "").trim();
 
-  const doc = new jsPDF({ unit: "mm", format: "letter" });
+  const doc = new jsPDF({ unit: "mm", format: "letter", compress: true });
   const W = doc.internal.pageSize.getWidth();
   const M = 20;
   let y = 22;
@@ -56,7 +56,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       const prop = doc.getImageProperties(dataUrl);
       const ancho = 40;
       const alto = (ancho * prop.height) / prop.width;
-      doc.addImage(dataUrl, "PNG", (W - ancho) / 2, 10, ancho, alto);
+      // Comprimido: sin esto el PDF pesa más de 7 MB y no conviene mandarlo por WhatsApp
+      doc.addImage(dataUrl, "PNG", (W - ancho) / 2, 10, ancho, alto, undefined, "FAST");
       y = 10 + alto + 7;
     }
   } catch {
