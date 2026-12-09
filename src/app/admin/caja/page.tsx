@@ -1620,6 +1620,25 @@ export default function CajaPage() {
       return;
     }
 
+    // El corte se calcula con lo que esta pantalla cargó. Si después entró un cobro, abono o
+    // gasto de esta caja (por ejemplo desde otra pestaña), primero se actualiza para no
+    // cerrar con totales viejos.
+    {
+      const iniHoy = mxToISO(today, "start");
+      const [ultMov, ultGasto] = await Promise.all([
+        supabase.from("cash_movements").select("created_at").eq("caja", cajaEquipo).gte("created_at", iniHoy).order("created_at", { ascending: false }).limit(1).maybeSingle(),
+        supabase.from("cash_expenses").select("created_at").eq("caja", cajaEquipo).gte("created_at", iniHoy).order("created_at", { ascending: false }).limit(1).maybeSingle(),
+      ]);
+      const masReciente = (lista: { created_at?: string | null }[]) => lista.reduce((mx, r) => Math.max(mx, r.created_at ? new Date(r.created_at).getTime() : 0), 0);
+      const movNuevo = ultMov.data?.created_at ? new Date(ultMov.data.created_at).getTime() > masReciente(movements) : false;
+      const gastoNuevo = ultGasto.data?.created_at ? new Date(ultGasto.data.created_at).getTime() > masReciente(expenses) : false;
+      if (movNuevo || gastoNuevo) {
+        await Promise.all([loadMovements(), loadExpenses()]);
+        alert("Entraron movimientos nuevos en esta caja después de abrir esta pantalla.\n\nYa se actualizaron los totales: revísalos y vuelve a guardar el corte.");
+        return;
+      }
+    }
+
     // Bloquear cierre si hay tickets preparados sin cobrar (anti-robo)
     const todayStart = mxToISO(today, "start");
     const todayEnd = mxToISO(today, "end");

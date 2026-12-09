@@ -6,7 +6,8 @@ import { enviarPorWhatsApp, textoAbono } from "@/lib/whatsappEnvio";
 import { getCaja } from "@/lib/caja";
 
 function quienCobra(): string | null {
-  try { return window.sessionStorage.getItem("pin_name") || null; } catch { return null; }
+  // Con la clave de administrador no hay nombre de empleado: se guarda el rol ("admin")
+  try { return window.sessionStorage.getItem("pin_name") || window.sessionStorage.getItem("pin_role") || null; } catch { return null; }
 }
 import { getSupabaseClient } from "@/lib/supabase";
 import { logAudit } from "@/lib/audit-log";
