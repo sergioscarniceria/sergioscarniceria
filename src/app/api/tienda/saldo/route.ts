@@ -138,7 +138,7 @@ export async function POST(request: Request) {
     }
 
     const [{ data: cfgT }, { data: recs }] = await Promise.all([
-      sb.from("saldo_config").select("datos_transferencia").eq("id", 1).maybeSingle(),
+      sb.from("saldo_config").select("datos_transferencia, bono_en_tarjeta_linea, bono_pct_tarjeta_linea").eq("id", 1).maybeSingle(),
       sb.from("saldo_recargas_linea").select("id, monto, estado, motivo_rechazo, created_at, resuelta_por").eq("customer_id", customerId).eq("via", "transferencia").order("created_at", { ascending: false }).limit(1),
     ]);
     const ultimaRec = (recs || [])[0] as { id: string; monto: number; estado: string; motivo_rechazo: string | null; created_at: string; resuelta_por: string | null } | undefined;
@@ -159,6 +159,7 @@ export async function POST(request: Request) {
       pendiente: pend ? { id: pend.id, monto: Number(pend.monto), caja: pend.caja } : null,
       datos_transferencia: String(cfgT?.datos_transferencia || ""),
       tarjeta_en_linea: Boolean(process.env.MP_ACCESS_TOKEN),
+      bono_pct_tarjeta: cfgT?.bono_en_tarjeta_linea ? Number(cfgT?.bono_pct_tarjeta_linea || 0) : 0,
       recarga_linea: ultimaRec && (ultimaRec.estado === "pendiente" || (ultimaRec.estado === "rechazada" && ultimaRec.resuelta_por !== "cliente"))
         ? { monto: Number(ultimaRec.monto), estado: ultimaRec.estado, motivo: ultimaRec.motivo_rechazo }
         : null,

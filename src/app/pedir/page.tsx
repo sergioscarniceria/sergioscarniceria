@@ -2063,7 +2063,7 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
   const [verPedidos, setVerPedidos] = useState(false);
   const [abrioPedidosSolo, setAbrioPedidosSolo] = useState(false);
   // Saldo a favor (monedero). Solo se muestra si el servidor dice que este cliente ya lo tiene activo.
-  const [saldo, setSaldo] = useState<{ saldo: number; movimientos: { id: string; tipo: string; monto: number; nota: string | null; created_at: string }[]; tiene_pin: boolean; bono_pct: number; bono_minimo: number; puntos_por_100: number ; datos_transferencia: string; tarjeta_en_linea: boolean; recarga_linea: { monto: number; estado: string; motivo: string | null } | null } | null>(null);
+  const [saldo, setSaldo] = useState<{ saldo: number; movimientos: { id: string; tipo: string; monto: number; nota: string | null; created_at: string }[]; tiene_pin: boolean; bono_pct: number; bono_minimo: number; puntos_por_100: number ; datos_transferencia: string; tarjeta_en_linea: boolean; bono_pct_tarjeta: number; recarga_linea: { monto: number; estado: string; motivo: string | null } | null } | null>(null);
   const [verSaldoMovs, setVerSaldoMovs] = useState(false);
   const [verPin, setVerPin] = useState(false);
   const [pin1, setPin1] = useState("");
@@ -2083,7 +2083,7 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
     (async () => {
       try {
         const x = await llamarSaldo({});
-        if (x?.ok && x.r?.visible) setSaldo({ saldo: Number(x.r.saldo || 0), movimientos: x.r.movimientos || [], tiene_pin: Boolean(x.r.tiene_pin), bono_pct: Number(x.r.bono_pct || 0), bono_minimo: Number(x.r.bono_minimo || 0), puntos_por_100: Number(x.r.puntos_por_100 || 0) , datos_transferencia: String(x.r.datos_transferencia || ""), tarjeta_en_linea: Boolean(x.r.tarjeta_en_linea), recarga_linea: x.r.recarga_linea || null });
+        if (x?.ok && x.r?.visible) setSaldo({ saldo: Number(x.r.saldo || 0), movimientos: x.r.movimientos || [], tiene_pin: Boolean(x.r.tiene_pin), bono_pct: Number(x.r.bono_pct || 0), bono_minimo: Number(x.r.bono_minimo || 0), puntos_por_100: Number(x.r.puntos_por_100 || 0) , datos_transferencia: String(x.r.datos_transferencia || ""), tarjeta_en_linea: Boolean(x.r.tarjeta_en_linea), bono_pct_tarjeta: Number(x.r.bono_pct_tarjeta || 0), recarga_linea: x.r.recarga_linea || null });
       } catch {
         /* sin saldo visible */
       }
@@ -2117,7 +2117,7 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
   const autorizandoRef = useRef(false);
   async function refrescarSaldo() {
     const x = await llamarSaldo({});
-    if (x?.ok && x.r?.visible) setSaldo((s0) => (s0 ? { ...s0, saldo: Number(x.r.saldo || 0), movimientos: x.r.movimientos || [], tiene_pin: Boolean(x.r.tiene_pin), datos_transferencia: String(x.r.datos_transferencia || ""), tarjeta_en_linea: Boolean(x.r.tarjeta_en_linea), recarga_linea: x.r.recarga_linea || null } : s0));
+    if (x?.ok && x.r?.visible) setSaldo((s0) => (s0 ? { ...s0, saldo: Number(x.r.saldo || 0), movimientos: x.r.movimientos || [], tiene_pin: Boolean(x.r.tiene_pin), datos_transferencia: String(x.r.datos_transferencia || ""), tarjeta_en_linea: Boolean(x.r.tarjeta_en_linea), bono_pct_tarjeta: Number(x.r.bono_pct_tarjeta || 0), recarga_linea: x.r.recarga_linea || null } : s0));
   }
   async function autorizarCobro() {
     if (!cobro || autorizando) return;
@@ -2451,7 +2451,7 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
                   </div>
                   {msgTarjeta && <div style={{ fontSize: 13, fontWeight: 700, color: "#b3261e" }}>{msgTarjeta}</div>}
                   <button onClick={pagarRecargaConTarjeta} disabled={abriendoPago} style={{ minHeight: 48, borderRadius: 12, border: "none", background: "#1f7a4d", color: "#fff", fontWeight: 800, fontSize: 15, cursor: "pointer" }}>{abriendoPago ? "Abriendo pago…" : "Pagar con tarjeta"}</button>
-                  <div style={{ fontSize: 12, color: C.muted }}>Pago seguro con Mercado Pago. Tu saldo se abona en automático al aprobarse.</div>
+                  <div style={{ fontSize: 12, color: C.muted }}>Pago seguro con Mercado Pago. Tu saldo se abona en automático al aprobarse.{saldo.bono_pct_tarjeta > 0 ? ` Con tarjeta, recargando ${dinero(saldo.bono_minimo)} o más te regalamos ${saldo.bono_pct_tarjeta}% extra.` : ""}</div>
                 </div>
               )}
             </>
