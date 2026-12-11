@@ -440,6 +440,7 @@ export function buildTicketBytes(ticket: TicketData): number[] {
       tarjeta: "Tarjeta",
       transferencia: "Transferencia",
       credito: "Credito",
+      saldo: "Saldo a favor",
     };
     b.push(...twoColumns("Pago:", methods[ticket.paymentMethod] || ticket.paymentMethod));
   }

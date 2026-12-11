@@ -12,6 +12,7 @@ import { logAudit } from "@/lib/audit-log";
 import QrScanner from "@/components/QrScanner";
 import { enviarPorWhatsApp, textoTicket, textoPagare } from "@/lib/whatsappEnvio";
 import { getCaja } from "@/lib/caja";
+import { RecargaSaldoModal, PagoSaldoModal } from "@/components/SaldoCaja";
 
 // Regalos por puntos (1 punto = $1): los únicos productos por los que se cambian puntos.
 // `producto` es el nombre exacto en el catálogo; el carnicero lo agrega al ticket.
@@ -29,7 +30,9 @@ import { sendCfd, type CfdItemLine } from "@/lib/cfd-channel";
 import { coincideEnAlguno } from "@/lib/search";
 
 type TabMode = "ticket" | "manual" | "historial";
-type PaymentMethod = "efectivo" | "tarjeta" | "transferencia" | "credito" | "repartidor";
+type PaymentMethod = "efectivo" | "tarjeta" | "transferencia" | "credito" | "repartidor" | "saldo";
+// Pagar con saldo a favor da puntos dobles (saldo_config.puntos_por_100_con_saldo)
+const PUNTOS_POR_100_CON_SALDO = 2;
 
 /** Cobro que se llevó un repartidor y cuyo efectivo aún no entra a caja. */
 type PendienteRepartidor = {
@@ -286,6 +289,9 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
     activo: boolean; pesos: number; puedeCanjear: boolean;
   } | null>(null);
   const [puntosACanjear, setPuntosACanjear] = useState(0);
+  // Saldo a favor: recarga y cobro con saldo
+  const [showRecargaSaldo, setShowRecargaSaldo] = useState(false);
+  const [showPagoSaldo, setShowPagoSaldo] = useState(false);
   // Regalo que se está canjeando con puntos (los puntos solo se cambian por estos productos)
   const [regaloElegido, setRegaloElegido] = useState<string | null>(null);
 
@@ -1387,7 +1393,7 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
         return Math.max(0, finalTotal - montoExcluido);
       })();
 
-      const pointsEarned = Math.floor(baseParaPuntos / 100);
+      const pointsEarned = Math.floor(baseParaPuntos / 100) * (method === "saldo" ? PUNTOS_POR_100_CON_SALDO : 1);
       if (pointsEarned > 0) {
         const { data: acct } = await supabase
           .from("loyalty_accounts")
@@ -2829,6 +2835,12 @@ if (cashError) {
           >
             🧾 Reimprimir
           </button>
+          <button
+            onClick={() => setShowRecargaSaldo(true)}
+            style={{ ...tabButtonStyle, background: "white", color: COLORS.text }}
+          >
+            💰 Recargar saldo
+          </button>
         </div>
 
         {tab === "ticket" ? (
@@ -3722,6 +3734,19 @@ if (cashError) {
                         disabled={saving}
                       >
                         📲 Transferencia
+                      </button>
+
+                      <button
+                        onClick={() => {
+                          if (!selectedTicket) return;
+                          if (extraTickets.length > 0) { alert("El cobro con saldo es de un ticket a la vez. Quita los tickets extra."); return; }
+                          if (bloquearSiFaltaPeso()) return;
+                          setShowPagoSaldo(true);
+                        }}
+                        style={secondaryActionButtonStyle}
+                        disabled={saving}
+                      >
+                        💰 Saldo del cliente
                       </button>
 
                       <button
@@ -5024,6 +5049,28 @@ if (cashError) {
             </div>
           </div>
         ) : null}
+
+        {showRecargaSaldo && <RecargaSaldoModal clientes={customers} onClose={() => setShowRecargaSaldo(false)} />}
+        {showPagoSaldo && selectedTicket && (
+          <PagoSaldoModal
+            clientes={customers}
+            clienteDelTicket={selectedTicket.customer_id && selectedTicket.customer_name !== "MOSTRADOR" ? { id: selectedTicket.customer_id, name: selectedTicket.customer_name || "Cliente" } : null}
+            orderId={selectedTicket.id}
+            monto={moneyRound(combinedFinalTotal())}
+            cobrar={async () => {
+              const id = selectedTicket.id;
+              await markTicketPaid("saldo");
+              // Se confirma contra la base de datos cómo quedó el ticket
+              for (let intento = 0; intento < 3; intento++) {
+                const { data, error } = await supabase.from("orders").select("payment_status, payment_method").eq("id", id).maybeSingle();
+                if (!error && data) return data.payment_status === "pagado" && data.payment_method === "saldo" ? "pagado" : "no_pagado";
+                await new Promise((r) => setTimeout(r, 800));
+              }
+              return "desconocido";
+            }}
+            onClose={() => setShowPagoSaldo(false)}
+          />
+        )}
 
         {/* Venta manual registrada: total, cambio y envío del ticket por WhatsApp */}
         {ventaManualLista && (

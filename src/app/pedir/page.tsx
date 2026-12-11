@@ -2085,6 +2085,68 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customerId]);
+  // Cobro con saldo que Caja está pidiendo autorizar en este momento
+  const [cobro, setCobro] = useState<{ id: string; monto: number; caja: number } | null>(null);
+  const [pinCobro, setPinCobro] = useState("");
+  const [pinCobro2, setPinCobro2] = useState("");
+  const [msgCobro, setMsgCobro] = useState<{ ok: boolean; t: string } | null>(null);
+  const [autorizando, setAutorizando] = useState(false);
+  const saldoVisible = Boolean(saldo);
+  useEffect(() => {
+    if (!saldoVisible) return;
+    let vivo = true;
+    const revisar = async () => {
+      try {
+        if (typeof document !== "undefined" && document.hidden) return;
+        const x = await llamarSaldo({ solo_pendiente: true });
+        if (!vivo || !x?.ok) return;
+        const p = x.r?.pendiente || null;
+        setCobro((actual) => (p ? (actual?.id === p.id ? actual : { id: p.id, monto: Number(p.monto), caja: Number(p.caja) }) : (actual && !autorizandoRef.current ? null : actual)));
+      } catch { /* se reintenta */ }
+    };
+    revisar();
+    const t = setInterval(revisar, 3000);
+    return () => { vivo = false; clearInterval(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saldoVisible]);
+  const autorizandoRef = useRef(false);
+  async function refrescarSaldo() {
+    const x = await llamarSaldo({});
+    if (x?.ok && x.r?.visible) setSaldo((s0) => (s0 ? { ...s0, saldo: Number(x.r.saldo || 0), movimientos: x.r.movimientos || [], tiene_pin: Boolean(x.r.tiene_pin) } : s0));
+  }
+  async function autorizarCobro() {
+    if (!cobro || autorizando) return;
+    setMsgCobro(null);
+    if (!/^\d{4}$/.test(pinCobro)) return setMsgCobro({ ok: false, t: "Escribe tu PIN de 4 números." });
+    setAutorizando(true);
+    autorizandoRef.current = true;
+    try {
+      if (saldo && !saldo.tiene_pin) {
+        if (pinCobro !== pinCobro2) { setMsgCobro({ ok: false, t: "Los dos PIN no son iguales." }); return; }
+        const c = await llamarSaldo({ accion: "pin", pin: pinCobro });
+        if (!c?.ok) { setMsgCobro({ ok: false, t: c?.r?.error || "No se pudo guardar tu PIN." }); return; }
+        setSaldo((s0) => (s0 ? { ...s0, tiene_pin: true } : s0));
+      }
+      const x = await llamarSaldo({ accion: "autorizar", solicitud_id: cobro.id, pin: pinCobro });
+      if (!x) { setMsgCobro({ ok: false, t: "Tu sesión expiró. Vuelve a entrar." }); return; }
+      if (!x.ok) { setMsgCobro({ ok: false, t: x.r?.error || "No se pudo autorizar." }); setPinCobro(""); return; }
+      setMsgCobro({ ok: true, t: "✅ Pago autorizado. ¡Gracias por tu compra!" });
+      setPinCobro(""); setPinCobro2("");
+      await refrescarSaldo();
+      setTimeout(() => { setCobro(null); setMsgCobro(null); }, 3500);
+    } catch {
+      setMsgCobro({ ok: false, t: "Error de conexión. Intenta de nuevo." });
+    } finally {
+      setAutorizando(false);
+      autorizandoRef.current = false;
+    }
+  }
+  async function rechazarCobro() {
+    if (!cobro) return;
+    try { await llamarSaldo({ accion: "rechazar", solicitud_id: cobro.id }); } catch { /* caduca solo */ }
+    setCobro(null); setMsgCobro(null); setPinCobro(""); setPinCobro2("");
+  }
+
   async function guardarPin() {
     setMsgPin(null);
     if (!/^\d{4}$/.test(pin1)) return setMsgPin({ ok: false, t: "El PIN debe tener 4 números." });
@@ -2297,6 +2359,31 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
             <div style={{ fontSize: 13, opacity: 0.9 }}>{qrGrande ? "Muestra este código en el mostrador o en caja" : "Toca para agrandar y mostrarla en la carnicería"}</div>
           </div>
         </button>
+      )}
+
+      {/* Caja pide autorizar un cobro con saldo */}
+      {cobro && saldo && (
+        <div style={{ position: "fixed", inset: 0, zIndex: 300, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+          <div style={{ background: "#fff", borderRadius: 20, padding: 22, width: "100%", maxWidth: 400, display: "flex", flexDirection: "column", gap: 12, textAlign: "center" }}>
+            <div style={{ fontSize: 15, fontWeight: 700, color: C.muted }}>Sergio&apos;s Carnicería · Caja {cobro.caja}</div>
+            <div style={{ fontSize: 18, fontWeight: 800 }}>¿Autorizas este pago con tu saldo?</div>
+            <div style={{ fontSize: 44, fontWeight: 900, color: C.primary, lineHeight: 1 }}>{dinero(Math.round(cobro.monto * 100) / 100)}</div>
+            <div style={{ fontSize: 14, color: C.muted }}>Tu saldo: {dinero(Math.round(saldo.saldo * 100) / 100)}</div>
+            {msgCobro?.ok ? (
+              <div style={{ fontSize: 17, fontWeight: 800, color: "#1f5c3b" }}>{msgCobro.t}</div>
+            ) : (
+              <>
+                <input type="password" inputMode="numeric" maxLength={4} value={pinCobro} onChange={(e) => setPinCobro(e.target.value.replace(/\D/g, "").slice(0, 4))} placeholder={saldo.tiene_pin ? "Tu PIN de 4 números" : "Crea tu PIN de 4 números"} autoFocus style={{ ...inputStyle, textAlign: "center", fontSize: 26, letterSpacing: 8 }} />
+                {!saldo.tiene_pin && (
+                  <input type="password" inputMode="numeric" maxLength={4} value={pinCobro2} onChange={(e) => setPinCobro2(e.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="Repite tu PIN" style={{ ...inputStyle, textAlign: "center", fontSize: 26, letterSpacing: 8 }} />
+                )}
+                {msgCobro && <div style={{ fontSize: 14, fontWeight: 700, color: "#b3261e" }}>{msgCobro.t}</div>}
+                <button onClick={autorizarCobro} disabled={autorizando} style={{ minHeight: 54, borderRadius: 14, border: "none", background: "#1f7a4d", color: "#fff", fontWeight: 900, fontSize: 18, cursor: "pointer" }}>{autorizando ? "Autorizando…" : "Autorizar pago"}</button>
+                <button onClick={rechazarCobro} disabled={autorizando} style={{ minHeight: 46, borderRadius: 14, border: `1px solid ${C.line}`, background: "#fff", fontWeight: 700, cursor: "pointer" }}>No autorizo</button>
+              </>
+            )}
+          </div>
+        </div>
       )}
 
       {/* Saldo a favor */}

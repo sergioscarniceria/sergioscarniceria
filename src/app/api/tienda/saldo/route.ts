@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { randomBytes, scryptSync } from "crypto";
+import { randomBytes, scryptSync, timingSafeEqual } from "crypto";
 
 /**
  * POST /api/tienda/saldo
@@ -9,6 +9,8 @@ import { randomBytes, scryptSync } from "crypto";
  *
  *  { access_token }                      → saldo, últimos movimientos y si ya tiene PIN de pagos
  *  { access_token, accion: "pin", pin }  → crea o cambia el PIN de 4 dígitos para pagar con saldo
+ *  { access_token, accion: "autorizar", solicitud_id, pin } → autoriza el cobro que pidió Caja
+ *  { access_token, accion: "rechazar", solicitud_id }       → lo rechaza
  *
  * Mientras saldo_config.activo sea false, solo lo ven los clientes de prueba.
  */
@@ -47,6 +49,50 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: true, visible: true, tiene_pin: true });
     }
 
+    if (body?.accion === "rechazar") {
+      await sb.from("saldo_solicitudes").update({ estado: "rechazada", resuelta_at: new Date().toISOString() })
+        .eq("id", String(body?.solicitud_id || "")).eq("customer_id", customerId).eq("estado", "pendiente");
+      return NextResponse.json({ success: true, estado: "rechazada" });
+    }
+
+    if (body?.accion === "autorizar") {
+      const pin = String(body?.pin || "");
+      const solicitudId = String(body?.solicitud_id || "");
+      if (!/^\d{4}$/.test(pin) || !solicitudId) return NextResponse.json({ error: "Escribe tu PIN de 4 números." }, { status: 400 });
+      const { data: fila } = await sb.from("saldo_pines").select("pin_hash, intentos, bloqueado_hasta").eq("customer_id", customerId).maybeSingle();
+      if (!fila) return NextResponse.json({ error: "Primero crea tu PIN de pagos.", sin_pin: true }, { status: 400 });
+      if (fila.bloqueado_hasta && new Date(fila.bloqueado_hasta as string).getTime() > Date.now()) {
+        return NextResponse.json({ error: "Demasiados intentos. Espera 15 minutos o paga de otra forma." }, { status: 429 });
+      }
+      const [, salt, hash] = String(fila.pin_hash || "").split("$");
+      const calculado = scryptSync(pin, salt || "", 32);
+      const guardado = Buffer.from(hash || "", "hex");
+      const correcto = guardado.length === calculado.length && timingSafeEqual(guardado, calculado);
+      if (!correcto) {
+        const intentos = Number(fila.intentos || 0) + 1;
+        await sb.from("saldo_pines").update({
+          intentos: intentos >= 5 ? 0 : intentos,
+          bloqueado_hasta: intentos >= 5 ? new Date(Date.now() + 15 * 60 * 1000).toISOString() : null,
+        }).eq("customer_id", customerId);
+        return NextResponse.json({ error: intentos >= 5 ? "Demasiados intentos. Espera 15 minutos." : `PIN incorrecto. Te quedan ${5 - intentos} intentos.` }, { status: 401 });
+      }
+      await sb.from("saldo_pines").update({ intentos: 0, bloqueado_hasta: null }).eq("customer_id", customerId);
+      const { data, error } = await sb.rpc("saldo_autorizar", { p_solicitud: solicitudId, p_customer_id: customerId });
+      if (error) return NextResponse.json({ error: /insuficiente/i.test(error.message) ? "No te alcanza el saldo para este cobro." : "No se pudo autorizar. Pide en caja que lo intenten de nuevo." }, { status: 400 });
+      const r = Array.isArray(data) ? data[0] : data;
+      if (r?.estado !== "autorizada") return NextResponse.json({ error: "Esta solicitud ya no está vigente. Pide en caja que la manden otra vez.", estado: r?.estado }, { status: 400 });
+      return NextResponse.json({ success: true, estado: "autorizada", saldo: Number(r?.saldo || 0) });
+    }
+
+    // Cobro que Caja está pidiendo autorizar en este momento
+    const { data: pend } = await sb.from("saldo_solicitudes").select("id, monto, caja, expires_at")
+      .eq("customer_id", customerId).eq("estado", "pendiente").gt("expires_at", new Date().toISOString())
+      .order("created_at", { ascending: false }).limit(1).maybeSingle();
+
+    if (body?.solo_pendiente) {
+      return NextResponse.json({ success: true, visible: true, pendiente: pend ? { id: pend.id, monto: Number(pend.monto), caja: pend.caja } : null });
+    }
+
     const [{ data: movs }, { data: pinRow }] = await Promise.all([
       sb.from("saldo_movimientos").select("id, tipo, monto, nota, created_at").eq("customer_id", customerId).eq("cancelado", false).order("created_at", { ascending: false }).limit(1000),
       sb.from("saldo_pines").select("customer_id").eq("customer_id", customerId).maybeSingle(),
@@ -60,6 +106,7 @@ export async function POST(request: Request) {
       saldo,
       movimientos: lista.slice(0, 30),
       tiene_pin: Boolean(pinRow),
+      pendiente: pend ? { id: pend.id, monto: Number(pend.monto), caja: pend.caja } : null,
       bono_pct: Number(cfg?.bono_pct || 0),
       bono_minimo: Number(cfg?.bono_minimo || 0),
       puntos_por_100: Number(cfg?.puntos_por_100_con_saldo || 0),

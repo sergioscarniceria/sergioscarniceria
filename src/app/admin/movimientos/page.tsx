@@ -255,6 +255,8 @@ export default function MovimientosTotalesPage() {
           titulo = m.type === "traspaso_salida" ? "💵 Traspaso enviado a la otra caja" : "💵 Traspaso recibido de la otra caja";
         } else if (m.type === "reconteo") {
           titulo = "Reconteo de caja";
+        } else if (m.type === "recarga_saldo") {
+          titulo = "💰 Recarga de saldo de cliente";
         } else if (esCxc) {
           titulo = `Cobro de crédito · ${abono?.cliente || "Cliente"}`;
         } else if (ticket) {

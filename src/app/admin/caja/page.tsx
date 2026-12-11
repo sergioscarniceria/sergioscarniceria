@@ -298,6 +298,7 @@ function typeName(t?: string | null) {
   if (t === "venta") return "Venta";
   if (t === "gasto") return "Gasto";
   if (t === "entrega_repartidor") return "Repartidor entregó efectivo (de otro día o de la otra caja)";
+  if (t === "recarga_saldo") return "Recarga de saldo de cliente";
   if (t === "traspaso_salida") return "Traspaso enviado a la otra caja";
   if (t === "traspaso_entrada") return "Traspaso recibido de la otra caja";
   if (t === "reconteo") return "Reconteo";
@@ -311,6 +312,7 @@ function methodName(m?: string | null) {
   if (m === "transferencia") return "Transferencia";
   if (m === "mercado_pago" || m === "tarjeta_mp") return "Mercado Pago";
   if (m === "repartidor") return "Repartidor (efectivo pendiente)";
+  if (m === "saldo") return "Saldo del cliente";
   return m;
 }
 
@@ -1248,11 +1250,20 @@ export default function CajaPage() {
     const cxcTransferencia = sum(cxc, "transferencia");
     const cxcMercadoPago = sum(cxc, "mercado_pago") + sum(cxc, "tarjeta_mp");
 
+    // Saldo a favor: la RECARGA es el dinero que entra (va al corte de la caja que la recibió).
+    // La venta pagada con saldo no vuelve a contarse: ese dinero ya entró cuando se recargó.
+    const recargas = active.filter((m) => m.type === "recarga_saldo");
+    const recargasEfectivo = sum(recargas, "efectivo");
+    const recargasTarjeta = sum(recargas, "tarjeta");
+    const recargasTransferencia = sum(recargas, "transferencia");
+    const totalRecargasSaldo = recargasEfectivo + recargasTarjeta + recargasTransferencia;
+    const ventasConSaldo = sum(ventas, "saldo");
+
     const totalVentas = ventasEfectivo + ventasTarjeta + ventasTransferencia + ventasMercadoPago + ventasRepartidor;
     const totalCxc = cxcEfectivo + cxcTarjeta + cxcTransferencia + cxcMercadoPago;
-    const totalEfectivoIngreso = ventasEfectivo + cxcEfectivo + entregasRepartidor;
-    const totalTarjeta = ventasTarjeta + cxcTarjeta;
-    const totalTransferencia = ventasTransferencia + cxcTransferencia;
+    const totalEfectivoIngreso = ventasEfectivo + cxcEfectivo + entregasRepartidor + recargasEfectivo;
+    const totalTarjeta = ventasTarjeta + cxcTarjeta + recargasTarjeta;
+    const totalTransferencia = ventasTransferencia + cxcTransferencia + recargasTransferencia;
     const totalMercadoPago = ventasMercadoPago + cxcMercadoPago;
     const totalGeneral = totalEfectivoIngreso + totalTarjeta + totalTransferencia + totalMercadoPago + ventasRepartidor;
 
@@ -1284,7 +1295,7 @@ export default function CajaPage() {
       cxcEfectivo, cxcTarjeta, cxcTransferencia, cxcMercadoPago,
       totalVentas, totalCxc,
       totalEfectivoIngreso, totalTarjeta, totalTransferencia, totalMercadoPago, totalGeneral,
-      totalGastos, totalGastosEfectivo, totalPrestamos, fondoInicial, efectivoEsperado, traspasosEntrada, traspasosSalida,
+      totalGastos, totalGastosEfectivo, totalPrestamos, fondoInicial, efectivoEsperado, traspasosEntrada, traspasosSalida, totalRecargasSaldo, recargasEfectivo, ventasConSaldo,
       ticketCount, ticketPromedio,
       totalMovements: active.length,
       cancelledCount: movements.filter((m) => m.is_cancelled).length,
@@ -1715,6 +1726,8 @@ export default function CajaPage() {
       total_card: Math.ceil(stats.totalTarjeta),
       total_transfer: Math.ceil(stats.totalTransferencia),
       total_general: Math.ceil(stats.totalGeneral),
+      total_recargas_saldo: Math.ceil(stats.totalRecargasSaldo),
+      total_pagado_saldo: Math.ceil(stats.ventasConSaldo),
       total_expenses: Math.ceil(stats.totalGastos),
       initial_amount: Number(stats.fondoInicial.toFixed(2)),
       closed_by: closedBy,
@@ -2042,6 +2055,22 @@ export default function CajaPage() {
       y += 5;
       doc.text("Repartidores entregaron efectivo de otro día", marginL + 2, y);
       doc.text(`$${money(entregasRep)}`, marginR - 2, y, { align: "right" });
+    }
+    // Saldo a favor: recargas recibidas (entran al corte) y ventas pagadas con saldo (no entra dinero)
+    const recargasPdf = active.filter((m: any) => m.type === "recarga_saldo");
+    const sumaRec = (metodo: string) => recargasPdf.filter((m: any) => m.payment_method === metodo).reduce((a: number, m: any) => a + Number(m.amount || 0), 0);
+    if (recargasPdf.length > 0) {
+      y += 5;
+      doc.text("Recargas de saldo de clientes", marginL + 2, y);
+      doc.text(`$${money(sumaRec("efectivo"))}`, marginL + 70, y, { align: "right" });
+      doc.text(`$${money(sumaRec("tarjeta"))}`, marginL + 110, y, { align: "right" });
+      doc.text(`$${money(sumaRec("transferencia"))}`, marginR - 2, y, { align: "right" });
+    }
+    const pagadoSaldoPdf = active.filter((m: any) => m.type === "venta" && m.payment_method === "saldo").reduce((a: number, m: any) => a + Number(m.amount || 0), 0);
+    if (pagadoSaldoPdf > 0) {
+      y += 5;
+      doc.text("Ventas pagadas con saldo (el dinero entró al recargar)", marginL + 2, y);
+      doc.text(`$${money(pagadoSaldoPdf)}`, marginR - 2, y, { align: "right" });
     }
     y += 5;
     separator();
@@ -3221,6 +3250,8 @@ export default function CajaPage() {
               <SummaryRow label="Fondo inicial" value={`$${money(stats.fondoInicial)}`} />
               <SummaryRow label="(+) Ingresos efectivo" value={`$${money(stats.totalEfectivoIngreso)}`} />
               <SummaryRow label="(-) Gastos del día" value={`-$${money(stats.totalGastos)}`} color={C.danger} />
+              {stats.totalRecargasSaldo > 0 && <SummaryRow label={`Recargas de saldo de clientes (en efectivo: $${money(stats.recargasEfectivo)}, ya sumadas arriba)`} value={`$${money(stats.totalRecargasSaldo)}`} />}
+              {stats.ventasConSaldo > 0 && <SummaryRow label="Ventas pagadas con saldo (no entra dinero: ya entró al recargar)" value={`$${money(stats.ventasConSaldo)}`} />}
               {stats.traspasosEntrada > 0 && <SummaryRow label="(+) Traspasos recibidos de la otra caja" value={`$${money(stats.traspasosEntrada)}`} />}
               {stats.traspasosSalida > 0 && <SummaryRow label="(-) Traspasos enviados a la otra caja" value={`-$${money(stats.traspasosSalida)}`} color={C.danger} />}
               <div style={{ borderTop: `2px solid ${C.border}`, paddingTop: 10 }}>
@@ -3334,6 +3365,8 @@ export default function CajaPage() {
               <SummaryRow label="Fondo inicial" value={`$${money(stats.fondoInicial)}`} />
               <SummaryRow label="(+) Ingresos efectivo" value={`$${money(stats.totalEfectivoIngreso)}`} />
               <SummaryRow label="(-) Gastos del día" value={`-$${money(stats.totalGastos)}`} color={C.danger} />
+              {stats.totalRecargasSaldo > 0 && <SummaryRow label={`Recargas de saldo de clientes (en efectivo: $${money(stats.recargasEfectivo)}, ya sumadas arriba)`} value={`$${money(stats.totalRecargasSaldo)}`} />}
+              {stats.ventasConSaldo > 0 && <SummaryRow label="Ventas pagadas con saldo (no entra dinero: ya entró al recargar)" value={`$${money(stats.ventasConSaldo)}`} />}
               {stats.traspasosEntrada > 0 && <SummaryRow label="(+) Traspasos recibidos de la otra caja" value={`$${money(stats.traspasosEntrada)}`} />}
               {stats.traspasosSalida > 0 && <SummaryRow label="(-) Traspasos enviados a la otra caja" value={`-$${money(stats.traspasosSalida)}`} color={C.danger} />}
               <div style={{ borderTop: `2px solid ${C.border}`, paddingTop: 10 }}>
