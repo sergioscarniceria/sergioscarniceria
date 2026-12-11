@@ -49,6 +49,21 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: true, visible: true, tiene_pin: true });
     }
 
+    // El cliente avisa que ya transfirió: queda pendiente hasta que Sergio lo confirme en el banco
+    if (body?.accion === "avisar_recarga") {
+      const monto = Math.round(Number(body?.monto) * 100) / 100;
+      if (!monto || monto < 100 || monto > 50000) return NextResponse.json({ error: "Escribe cuánto transferiste (mínimo $100)." }, { status: 400 });
+      const nota = String(body?.nota || "").trim().slice(0, 200) || null;
+      const { error } = await sb.from("saldo_recargas_linea").insert({ customer_id: customerId, monto, nota });
+      if (error) return NextResponse.json({ error: /duplicate|unique/i.test(error.message) ? "Ya tienes una recarga en revisión. En cuanto la confirmemos puedes avisar otra." : "No se pudo registrar. Intenta de nuevo." }, { status: 400 });
+      return NextResponse.json({ success: true });
+    }
+    if (body?.accion === "cancelar_recarga") {
+      await sb.from("saldo_recargas_linea").update({ estado: "rechazada", motivo_rechazo: "Cancelada por el cliente", resuelta_por: "cliente", resuelta_at: new Date().toISOString() })
+        .eq("customer_id", customerId).eq("estado", "pendiente");
+      return NextResponse.json({ success: true });
+    }
+
     if (body?.accion === "rechazar") {
       await sb.from("saldo_solicitudes").update({ estado: "rechazada", resuelta_at: new Date().toISOString() })
         .eq("id", String(body?.solicitud_id || "")).eq("customer_id", customerId).eq("estado", "pendiente");
@@ -93,6 +108,12 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: true, visible: true, pendiente: pend ? { id: pend.id, monto: Number(pend.monto), caja: pend.caja } : null });
     }
 
+    const [{ data: cfgT }, { data: recs }] = await Promise.all([
+      sb.from("saldo_config").select("datos_transferencia").eq("id", 1).maybeSingle(),
+      sb.from("saldo_recargas_linea").select("id, monto, estado, motivo_rechazo, created_at, resuelta_por").eq("customer_id", customerId).order("created_at", { ascending: false }).limit(1),
+    ]);
+    const ultimaRec = (recs || [])[0] as { id: string; monto: number; estado: string; motivo_rechazo: string | null; created_at: string; resuelta_por: string | null } | undefined;
+
     const [{ data: movs }, { data: pinRow }] = await Promise.all([
       sb.from("saldo_movimientos").select("id, tipo, monto, nota, created_at").eq("customer_id", customerId).eq("cancelado", false).order("created_at", { ascending: false }).limit(1000),
       sb.from("saldo_pines").select("customer_id").eq("customer_id", customerId).maybeSingle(),
@@ -107,6 +128,10 @@ export async function POST(request: Request) {
       movimientos: lista.slice(0, 30),
       tiene_pin: Boolean(pinRow),
       pendiente: pend ? { id: pend.id, monto: Number(pend.monto), caja: pend.caja } : null,
+      datos_transferencia: String(cfgT?.datos_transferencia || ""),
+      recarga_linea: ultimaRec && (ultimaRec.estado === "pendiente" || (ultimaRec.estado === "rechazada" && ultimaRec.resuelta_por !== "cliente"))
+        ? { monto: Number(ultimaRec.monto), estado: ultimaRec.estado, motivo: ultimaRec.motivo_rechazo }
+        : null,
       bono_pct: Number(cfg?.bono_pct || 0),
       bono_minimo: Number(cfg?.bono_minimo || 0),
       puntos_por_100: Number(cfg?.puntos_por_100_con_saldo || 0),
