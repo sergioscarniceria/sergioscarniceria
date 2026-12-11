@@ -1076,6 +1076,18 @@ export default function PedirPage() {
                     <>
                       <label htmlFor="dir" style={{ fontSize: 14, fontWeight: 600, marginTop: 4 }}>Dirección de entrega</label>
                       <input id="dir" value={direccion} onChange={(e) => setDireccion(e.target.value)} placeholder="Calle, número, colonia y ciudad" autoComplete="street-address" style={inputStyle} />
+                      {zonaDetectada ? (
+                        <div style={{ fontSize: 13, color: C.muted }}>Entrega en <b>{CIUDADES.find((c) => c.id === zonaDetectada)?.label}</b>.</div>
+                      ) : (
+                        <>
+                          <div style={{ fontSize: 14, fontWeight: 600 }}>¿En qué ciudad?</div>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                            {CIUDADES.map((c) => (
+                              <button key={c.id} onClick={() => { setCiudadManual(c.id); setZona(c.id); }} style={chip(ciudadManual === c.id)}>{c.label}</button>
+                            ))}
+                          </div>
+                        </>
+                      )}
                       <div style={{ fontSize: 13, color: C.muted, marginTop: 4 }}>Ayúdanos a encontrarte más rápido (opcional):</div>
                       <label htmlFor="fachada" style={{ fontSize: 14, fontWeight: 600 }}>Fachada <span style={{ fontWeight: 400, color: C.muted }}>(de qué color es la casa y la puerta)</span></label>
                       <input id="fachada" value={fachada} onChange={(e) => setFachada(e.target.value)} placeholder="Ej. casa blanca, portón negro" maxLength={120} style={inputStyle} />
@@ -1091,18 +1103,6 @@ export default function PedirPage() {
                           <div style={{ display: "flex", gap: 8 }}>
                             <button type="button" onClick={() => setVerMapa(false)} style={{ flex: 1, minHeight: 44, borderRadius: 12, border: "none", background: C.primary, color: "#fff", fontWeight: 800, cursor: "pointer" }}>{ubicacion ? "Listo, ahí es" : "Cerrar mapa"}</button>
                             {ubicacion && <button type="button" onClick={() => { setUbicacion(null); setVerMapa(false); }} style={{ minHeight: 44, padding: "0 14px", borderRadius: 12, border: `1px solid ${C.line}`, background: "#fff", fontWeight: 700, cursor: "pointer" }}>Quitar</button>}
-                          </div>
-                        </>
-                      )}
-                      {zonaDetectada ? (
-                        <div style={{ fontSize: 13, color: C.muted }}>Entrega en <b>{CIUDADES.find((c) => c.id === zonaDetectada)?.label}</b>.</div>
-                      ) : (
-                        <>
-                          <div style={{ fontSize: 14, fontWeight: 600 }}>¿En qué ciudad?</div>
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                            {CIUDADES.map((c) => (
-                              <button key={c.id} onClick={() => { setCiudadManual(c.id); setZona(c.id); }} style={chip(ciudadManual === c.id)}>{c.label}</button>
-                            ))}
                           </div>
                         </>
                       )}
