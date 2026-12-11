@@ -183,13 +183,15 @@ export function PagoSaldoModal({
   const vivo = useRef(true);
   const solicitudRef = useRef<string | null>(null);
   const terminado = useRef(false);
+  // Mientras el ticket se está cobrando, cerrar la ventana NO regresa el saldo: lo decide el resultado del cobro
+  const cobrando = useRef(false);
 
   useEffect(() => {
     vivo.current = true;
     return () => {
       vivo.current = false;
       // Si se cierra a medias, se cancela o se regresa el saldo
-      if (solicitudRef.current && !terminado.current) api({ accion: "revertir", solicitud_id: solicitudRef.current });
+      if (solicitudRef.current && !terminado.current && !cobrando.current) api({ accion: "revertir", solicitud_id: solicitudRef.current });
     };
   }, []);
 
@@ -218,11 +220,12 @@ export function PagoSaldoModal({
     if (fase !== "esperando" || !solicitud) return;
     const t = setInterval(async () => {
       const r = await api({ accion: "estado", solicitud_id: solicitud });
-      if (!vivo.current || !r.ok) return;
+      if (!vivo.current || !r.ok || cobrando.current) return;
       const estado = String(r.data.estado);
       if (estado === "pendiente") return;
       clearInterval(t);
       if (estado === "autorizada") {
+        cobrando.current = true;
         setFase("cobrando");
         let resultado: "pagado" | "no_pagado" | "desconocido" = "desconocido";
         try { resultado = await cobrar(); } catch { resultado = "desconocido"; }

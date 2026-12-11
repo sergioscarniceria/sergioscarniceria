@@ -92,8 +92,9 @@ export async function POST(request: Request) {
         return NextResponse.json({ success: true, estado: data });
       }
       if (accion === "cobrada") {
-        await sb.from("saldo_solicitudes").update({ estado: "cobrada" }).eq("id", id).eq("estado", "autorizada");
-        return NextResponse.json({ success: true, estado: "cobrada" });
+        const { data, error } = await sb.rpc("saldo_confirmar_cobro", { p_solicitud: id });
+        if (error) return NextResponse.json({ error: "No se pudo confirmar el cobro" }, { status: 500 });
+        return NextResponse.json({ success: true, estado: data });
       }
       const { data: sol } = await sb.from("saldo_solicitudes").select("id, estado, expires_at").eq("id", id).maybeSingle();
       if (!sol) return NextResponse.json({ error: "Solicitud no encontrada" }, { status: 404 });
