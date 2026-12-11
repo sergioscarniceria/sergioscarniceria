@@ -292,6 +292,8 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
   // Saldo a favor: recarga y cobro con saldo
   const [showRecargaSaldo, setShowRecargaSaldo] = useState(false);
   const [showPagoSaldo, setShowPagoSaldo] = useState(false);
+  // Venta manual pagada con saldo: el folio se aparta antes para que el cliente lo autorice
+  const [pagoSaldoManual, setPagoSaldoManual] = useState<{ orderId: string; monto: number } | null>(null);
   // Regalo que se está canjeando con puntos (los puntos solo se cambian por estos productos)
   const [regaloElegido, setRegaloElegido] = useState<string | null>(null);
 
@@ -2480,7 +2482,7 @@ async function saveManualCredit() {
   await loadData();
   setSaving(false);
 }
-async function saveManualSale(method: Exclude<PaymentMethod, "credito">) {
+async function saveManualSale(method: Exclude<PaymentMethod, "credito">, idFijo?: string) {
   if (manualLines.length === 0) {
     alert("Agrega al menos un renglón");
     return;
@@ -2517,6 +2519,7 @@ if (customerMode === "existente" && selectedCustomerId) {
     .from("orders")
     .insert([
       {
+        ...(idFijo ? { id: idFijo } : {}),
   customer_id: customerId,
   customer_name: cleanCustomerName,
         status: "terminado",
@@ -4684,6 +4687,20 @@ if (cashError) {
   </button>
 
   <button
+    onClick={() => {
+      const lineasOk = manualLines.length > 0 && manualLines.every((l) => l.product.trim() && Number(l.kilos || 0) > 0 && Number(l.price || 0) >= 0);
+      if (!lineasOk) { alert("Revisa producto, kilos y precio en todos los renglones"); return; }
+      const monto = moneyRound(manualTotal);
+      if (monto <= 0) { alert("La venta no tiene monto"); return; }
+      setPagoSaldoManual({ orderId: crypto.randomUUID(), monto });
+    }}
+    style={secondaryActionButtonStyle}
+    disabled={saving}
+  >
+    💰 Saldo del cliente
+  </button>
+
+  <button
     onClick={saveManualCredit}
     style={warningButtonStyle}
     disabled={saving}
@@ -5069,6 +5086,26 @@ if (cashError) {
               return "desconocido";
             }}
             onClose={() => setShowPagoSaldo(false)}
+          />
+        )}
+
+        {pagoSaldoManual && (
+          <PagoSaldoModal
+            clientes={customers}
+            clienteDelTicket={customerMode === "existente" && selectedCustomerId ? (() => { const c = customers.find((x) => x.id === selectedCustomerId); return c ? { id: c.id, name: c.name } : null; })() : null}
+            orderId={pagoSaldoManual.orderId}
+            monto={pagoSaldoManual.monto}
+            cobrar={async () => {
+              const id = pagoSaldoManual.orderId;
+              await saveManualSale("saldo", id);
+              for (let intento = 0; intento < 3; intento++) {
+                const { data, error } = await supabase.from("orders").select("payment_status, payment_method").eq("id", id).maybeSingle();
+                if (!error) return data && data.payment_status === "pagado" && data.payment_method === "saldo" ? "pagado" : "no_pagado";
+                await new Promise((r) => setTimeout(r, 800));
+              }
+              return "desconocido";
+            }}
+            onClose={() => setPagoSaldoManual(null)}
           />
         )}
 
