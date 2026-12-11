@@ -101,11 +101,13 @@ const MONTO_PARA_REGALO = 6000;
 const MARCA_WEB = "tienda en línea";
 // Puntos: 1 punto por cada $100 de compra; cada punto vale $1. Solo se canjean por estos regalos.
 const CANJES: { nombre: string; puntos: number; producto: string }[] = [
+  { nombre: "Bolsa de hielo", puntos: 28, producto: "Hielo" },
   { nombre: "Sal ahumada de la casa", puntos: 70, producto: "Sal Ahumada de la casa" },
   { nombre: "Sal de vino tinto de la casa", puntos: 70, producto: "Sal de Vino Tinto de la casa" },
   { nombre: "½ kg de pastor", puntos: 80, producto: "Pastor" },
   { nombre: "¼ kg de tocino premium", puntos: 160, producto: "Tocino Premium" },
   { nombre: "½ kg de carrillera", puntos: 170, producto: "Carrillera" },
+  { nombre: "Botella de vino tinto", puntos: 220, producto: "Vino Tinto" },
 ];
 const MARCA_LEALTAD = "REGALO LEALTAD";
 const MINIMO_REGALO = 500; // compra mínima (aprox.) para llevarse el regalo

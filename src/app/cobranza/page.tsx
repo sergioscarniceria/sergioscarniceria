@@ -21,7 +21,9 @@ const REGALOS_PUNTOS: { id: string; etiqueta: string; producto: string; puntos: 
   { id: "sal-vino", etiqueta: "Sal de vino tinto", producto: "Sal de Vino Tinto de la casa", puntos: 70 },
   { id: "pastor", etiqueta: "½ kg de pastor", producto: "Pastor", puntos: 80 },
   { id: "tocino", etiqueta: "¼ kg de tocino premium", producto: "Tocino Premium", puntos: 160 },
+  { id: "hielo", etiqueta: "Bolsa de hielo", producto: "Hielo", puntos: 28 },
   { id: "carrillera", etiqueta: "½ kg de carrillera", producto: "Carrillera", puntos: 170 },
+  { id: "vino-tinto", etiqueta: "Botella de vino tinto", producto: "Vino Tinto", puntos: 220 },
 ];
 import { smartPrintTicket, smartPrintCreditTicket, openCashDrawer, type TicketData } from "@/lib/printer";
 import PrinterButton from "@/components/PrinterButton";
