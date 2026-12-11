@@ -19,6 +19,8 @@ type Order = {
   delivery_date?: string | null;
   delivery_notes?: string | null;
   driver_notes?: string | null;
+  delivery_lat?: number | null;
+  delivery_lng?: number | null;
   notes?: string | null;
   created_at?: string | null;
   payment_status?: string | null;
@@ -167,7 +169,7 @@ export default function RepartidoresPage() {
         .select(`
           id, customer_name, status, delivery_status, delivery_started_at,
           delivered_at, delivery_address, delivery_driver, delivery_date,
-          delivery_notes, driver_notes, notes, created_at, payment_status, payment_method,
+          delivery_notes, driver_notes, delivery_lat, delivery_lng, notes, created_at, payment_status, payment_method,
           customers ( phone, address )
         `)
         .not("source", "in", "(mostrador,caja_manual)")
@@ -185,7 +187,7 @@ export default function RepartidoresPage() {
           .select(`
           id, customer_name, status, delivery_status, delivery_started_at,
           delivered_at, delivery_address, delivery_driver, delivery_date,
-          delivery_notes, driver_notes, notes, created_at, payment_status, payment_method,
+          delivery_notes, driver_notes, delivery_lat, delivery_lng, notes, created_at, payment_status, payment_method,
           customers ( phone, address )
         `)
           .not("source", "in", "(mostrador,caja_manual)")
@@ -319,7 +321,12 @@ export default function RepartidoresPage() {
     await loadOrders(false);
   }
 
-  function openMaps(address?: string | null) {
+  function openMaps(address?: string | null, lat?: number | null, lng?: number | null) {
+    // Si el cliente marcó su casa en el mapa, se abre ese punto exacto
+    if (lat != null && lng != null) {
+      window.open(`https://www.google.com/maps/search/?api=1&query=${lat},${lng}`, "_blank");
+      return;
+    }
     if (!address) { alert("Sin dirección"); return; }
     window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`, "_blank");
   }
@@ -647,8 +654,8 @@ export default function RepartidoresPage() {
 
                   {/* Address + contact buttons */}
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
-                    <button onClick={() => openMaps(o.delivery_address)} style={btnAction("rgba(53,92,125,0.12)", C.info)}>
-                      Abrir ruta
+                    <button onClick={() => openMaps(o.delivery_address, o.delivery_lat, o.delivery_lng)} style={btnAction("rgba(53,92,125,0.12)", C.info)}>
+                      {o.delivery_lat != null && o.delivery_lng != null ? "📍 Abrir punto exacto en Maps" : "Abrir ruta"}
                     </button>
                     <button onClick={() => copyAddress(o.delivery_address)} style={btnAction("white", C.text, true)}>
                       Copiar
@@ -659,9 +666,12 @@ export default function RepartidoresPage() {
                       </button>
                     )}
                     {phone && (
-                      <a href={`tel:${phone}`} style={{ ...btnAction("rgba(53,92,125,0.06)", C.info, true), textDecoration: "none", display: "inline-flex", alignItems: "center" }}>
-                        Llamar
+                      <a href={`tel:${String(phone).replace(/[^\d+]/g, "")}`} style={{ ...btnAction("rgba(53,92,125,0.06)", C.info, true), textDecoration: "none", display: "inline-flex", alignItems: "center" }}>
+                        📞 Llamar {phone}
                       </a>
+                    )}
+                    {!phone && (
+                      <span style={{ alignSelf: "center", fontSize: 13, color: C.muted, fontWeight: 600 }}>Sin teléfono registrado</span>
                     )}
                   </div>
 

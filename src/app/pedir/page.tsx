@@ -13,6 +13,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode";
+import MapaUbicacion, { type Punto } from "@/components/MapaUbicacion";
 import { getSupabaseClient } from "@/lib/supabase";
 import { RECIPES, type Recipe } from "@/lib/recetas";
 
@@ -371,6 +372,14 @@ export default function PedirPage() {
   const [zona, setZona] = useState<Zona>("recoger");
   const [ciudadManual, setCiudadManual] = useState<Zona | null>(null);
   const [direccion, setDireccion] = useState("");
+  // Señas para el repartidor: cómo es la casa y cómo llegar
+  const [fachada, setFachada] = useState("");
+  const [referencias, setReferencias] = useState("");
+  const [senasGuardadas, setSenasGuardadas] = useState("");
+  // Punto de la casa marcado en el mapa (opcional)
+  const [ubicacion, setUbicacion] = useState<Punto | null>(null);
+  const [ubicacionGuardada, setUbicacionGuardada] = useState("");
+  const [verMapa, setVerMapa] = useState(false);
   const [pago, setPago] = useState<Pago>("tienda");
   const [notas, setNotas] = useState("");
   const [enviando, setEnviando] = useState(false);
@@ -545,9 +554,17 @@ export default function PedirPage() {
     setEsMayoreo(perfil.customer_type === "mayoreo");
     const { data: cli } = await supabase
       .from("customers")
-      .select("name, address, customer_type")
+      .select("name, address, customer_type, delivery_fachada, delivery_referencias, delivery_lat, delivery_lng")
       .eq("id", perfil.customer_id)
       .maybeSingle();
+    setFachada((f) => f || cli?.delivery_fachada || "");
+    setReferencias((r) => r || cli?.delivery_referencias || "");
+    setSenasGuardadas(`${cli?.delivery_fachada || ""}|${cli?.delivery_referencias || ""}`);
+    if (cli?.delivery_lat != null && cli?.delivery_lng != null) {
+      const guardado = { lat: Number(cli.delivery_lat), lng: Number(cli.delivery_lng) };
+      setUbicacion((u) => u || guardado);
+      setUbicacionGuardada(`${guardado.lat},${guardado.lng}`);
+    }
     setNombre((cli?.name || perfil.full_name || "").split(" ")[0] || "");
     setEsMayoreo((cli?.customer_type || perfil.customer_type) === "mayoreo");
     setDireccionGuardada(cli?.address || "");
@@ -712,6 +729,7 @@ export default function PedirPage() {
       setError("Escribe la dirección de entrega.");
       return;
     }
+    // Fachada y referencias son opcionales: ayudan al repartidor, pero no detienen el pedido.
     if (zonaPendiente) {
       setError("Dinos en qué ciudad te lo entregamos.");
       return;
@@ -736,6 +754,17 @@ export default function PedirPage() {
     if (zona !== "recoger" && direccionCompleta !== direccionGuardada) {
       await supabase.from("customers").update({ address: direccionCompleta }).eq("id", cid);
     }
+    // Las señas se guardan para que el siguiente pedido ya las traiga escritas
+    if (zona !== "recoger" && `${fachada.trim()}|${referencias.trim()}` !== senasGuardadas) {
+      await supabase.from("customers").update({ delivery_fachada: fachada.trim(), delivery_referencias: referencias.trim() }).eq("id", cid);
+    }
+    if (zona !== "recoger" && ubicacion && `${ubicacion.lat},${ubicacion.lng}` !== ubicacionGuardada) {
+      await supabase.from("customers").update({ delivery_lat: ubicacion.lat, delivery_lng: ubicacion.lng }).eq("id", cid);
+    }
+    // Van en las notas del repartidor: salen en su pantalla y en el ticket del carnicero
+    const senasRepartidor = zona === "recoger"
+      ? null
+      : [fachada.trim() ? `Fachada: ${fachada.trim()}` : "", referencias.trim() ? `Referencias: ${referencias.trim()}` : ""].filter(Boolean).join(" · ") || null;
 
     // ¿Le toca el regalo? (primer pedido por la app, o cada 6 pedidos)
     const { data: previos } = await supabase
@@ -780,6 +809,9 @@ export default function PedirPage() {
           source: "cliente",
           notes: partesNota.join(" | "),
           delivery_address: direccionFinal,
+          driver_notes: senasRepartidor,
+          delivery_lat: zona !== "recoger" && ubicacion ? ubicacion.lat : null,
+          delivery_lng: zona !== "recoger" && ubicacion ? ubicacion.lng : null,
           delivery_date: plan.fecha,
           delivery_status: "pendiente",
           captured_by: "Cliente",
@@ -1044,6 +1076,24 @@ export default function PedirPage() {
                     <>
                       <label htmlFor="dir" style={{ fontSize: 14, fontWeight: 600, marginTop: 4 }}>Dirección de entrega</label>
                       <input id="dir" value={direccion} onChange={(e) => setDireccion(e.target.value)} placeholder="Calle, número, colonia y ciudad" autoComplete="street-address" style={inputStyle} />
+                      <div style={{ fontSize: 13, color: C.muted, marginTop: 4 }}>Ayúdanos a encontrarte más rápido (opcional):</div>
+                      <label htmlFor="fachada" style={{ fontSize: 14, fontWeight: 600 }}>Fachada <span style={{ fontWeight: 400, color: C.muted }}>(de qué color es la casa y la puerta)</span></label>
+                      <input id="fachada" value={fachada} onChange={(e) => setFachada(e.target.value)} placeholder="Ej. casa blanca, portón negro" maxLength={120} style={inputStyle} />
+                      <label htmlFor="referencias" style={{ fontSize: 14, fontWeight: 600, marginTop: 4 }}>Referencias <span style={{ fontWeight: 400, color: C.muted }}>(al lado de qué está o entre qué calles)</span></label>
+                      <input id="referencias" value={referencias} onChange={(e) => setReferencias(e.target.value)} placeholder="Ej. junto a la tortillería, entre Juárez e Hidalgo" maxLength={160} style={inputStyle} />
+                      {!verMapa ? (
+                        <button type="button" onClick={() => setVerMapa(true)} style={{ minHeight: 48, borderRadius: 12, border: `1px solid ${C.line}`, background: ubicacion ? C.greenSoft : "#fff", color: C.text, fontWeight: 700, fontSize: 15, cursor: "pointer", textAlign: "left", padding: "0 14px" }}>
+                          {ubicacion ? "✅ Tu casa ya está marcada en el mapa · Ver o cambiar" : "📍 Marcar mi casa en el mapa (opcional)"}
+                        </button>
+                      ) : (
+                        <>
+                          <MapaUbicacion valor={ubicacion} onCambio={setUbicacion} />
+                          <div style={{ display: "flex", gap: 8 }}>
+                            <button type="button" onClick={() => setVerMapa(false)} style={{ flex: 1, minHeight: 44, borderRadius: 12, border: "none", background: C.primary, color: "#fff", fontWeight: 800, cursor: "pointer" }}>{ubicacion ? "Listo, ahí es" : "Cerrar mapa"}</button>
+                            {ubicacion && <button type="button" onClick={() => { setUbicacion(null); setVerMapa(false); }} style={{ minHeight: 44, padding: "0 14px", borderRadius: 12, border: `1px solid ${C.line}`, background: "#fff", fontWeight: 700, cursor: "pointer" }}>Quitar</button>}
+                          </div>
+                        </>
+                      )}
                       {zonaDetectada ? (
                         <div style={{ fontSize: 13, color: C.muted }}>Entrega en <b>{CIUDADES.find((c) => c.id === zonaDetectada)?.label}</b>.</div>
                       ) : (
