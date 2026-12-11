@@ -12,6 +12,16 @@ import { logAudit } from "@/lib/audit-log";
 import QrScanner from "@/components/QrScanner";
 import { enviarPorWhatsApp, textoTicket, textoPagare } from "@/lib/whatsappEnvio";
 import { getCaja } from "@/lib/caja";
+
+// Regalos por puntos (1 punto = $1): los únicos productos por los que se cambian puntos.
+// `producto` es el nombre exacto en el catálogo; el carnicero lo agrega al ticket.
+const REGALOS_PUNTOS: { id: string; etiqueta: string; producto: string; puntos: number }[] = [
+  { id: "sal-ahumada", etiqueta: "Sal ahumada", producto: "Sal Ahumada de la casa", puntos: 70 },
+  { id: "sal-vino", etiqueta: "Sal de vino tinto", producto: "Sal de Vino Tinto de la casa", puntos: 70 },
+  { id: "pastor", etiqueta: "½ kg de pastor", producto: "Pastor", puntos: 80 },
+  { id: "tocino", etiqueta: "¼ kg de tocino premium", producto: "Tocino Premium", puntos: 160 },
+  { id: "carrillera", etiqueta: "½ kg de carrillera", producto: "Carrillera", puntos: 170 },
+];
 import { smartPrintTicket, smartPrintCreditTicket, openCashDrawer, type TicketData } from "@/lib/printer";
 import PrinterButton from "@/components/PrinterButton";
 import { moneyRound, roundingDiff } from "@/lib/money";
@@ -276,6 +286,8 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
     activo: boolean; pesos: number; puedeCanjear: boolean;
   } | null>(null);
   const [puntosACanjear, setPuntosACanjear] = useState(0);
+  // Regalo que se está canjeando con puntos (los puntos solo se cambian por estos productos)
+  const [regaloElegido, setRegaloElegido] = useState<string | null>(null);
 
   // Descuento
   const [discountMode, setDiscountMode] = useState<"none" | "percent" | "amount">("none");
@@ -953,6 +965,14 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
     return Number(r?.pesos_descuento || 0);
   }
 
+  /** Lo que suma en el ticket el producto de un regalo (0 si el carnicero no lo agregó) */
+  function subtotalDeRegalo(producto: string): number {
+    const buscado = producto.trim().toLowerCase();
+    return (selectedTicket?.order_items || [])
+      .filter((it) => String(it.product || "").trim().toLowerCase() === buscado)
+      .reduce((acc, it) => acc + itemSubtotal(it), 0);
+  }
+
   /** Pesos de descuento por los puntos que la cajera eligió canjear */
   function descuentoPorPuntos(): number {
     if (!puntosInfo || puntosACanjear <= 0) return 0;
@@ -961,7 +981,11 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
     const manual = calcDiscount(sub);
     const restante = Math.max(0, sub - mayoreo - manual);
     // Nunca dejar el ticket en negativo
-    return Math.min(restante, moneyRound(puntosACanjear * puntosInfo.valorPunto));
+    let tope = Math.min(restante, moneyRound(puntosACanjear * puntosInfo.valorPunto));
+    // Los puntos pagan el regalo, no el resto del ticket: nunca descuentan más de lo que vale ese producto
+    const regalo = REGALOS_PUNTOS.find((r) => r.id === regaloElegido);
+    if (regalo) tope = Math.min(tope, moneyRound(subtotalDeRegalo(regalo.producto)));
+    return tope;
   }
 
   function combinedFinalTotal(): number {
@@ -3570,7 +3594,7 @@ if (cashError) {
                               {!puntosInfo.activo
                                 ? "El canje está desactivado"
                                 : puntosInfo.puedeCanjear
-                                  ? `Valen $${money(puntosInfo.pesos)} de descuento`
+                                  ? "Puede cambiarlos por un regalo"
                                   : `Le faltan ${(puntosInfo.minimo - puntosInfo.saldo).toLocaleString("es-MX")} pts para llegar al mínimo de ${puntosInfo.minimo.toLocaleString("es-MX")}`}
                             </div>
                           </div>
@@ -3578,7 +3602,7 @@ if (cashError) {
                           {puntosInfo.puedeCanjear && (
                             puntosACanjear > 0 ? (
                               <button
-                                onClick={() => setPuntosACanjear(0)}
+                                onClick={() => { setPuntosACanjear(0); setRegaloElegido(null); }}
                                 style={{
                                   padding: "9px 16px", borderRadius: 10, cursor: "pointer",
                                   border: `1.5px solid rgba(180,35,24,0.30)`,
@@ -3588,38 +3612,53 @@ if (cashError) {
                               >
                                 Quitar canje
                               </button>
-                            ) : (
-                              <button
-                                onClick={() => {
-                                  // Nunca canjear más puntos de los que cubre el ticket
-                                  const sub = combinedTotal();
-                                  const restante = Math.max(0, sub - combinedMayoreoDiscount() - calcDiscount(sub));
-                                  const maxPorTicket = Math.floor(restante / (puntosInfo.valorPunto || 1));
-                                  const usar = Math.min(puntosInfo.saldo, maxPorTicket);
-                                  if (usar < puntosInfo.minimo) {
-                                    alert(
-                                      `Este ticket es muy chico para canjear.\n\n` +
-                                      `El mínimo son ${puntosInfo.minimo} puntos = $${money(puntosInfo.minimo * puntosInfo.valorPunto)}, ` +
-                                      `y el ticket va en $${money(restante)}.`
-                                    );
-                                    return;
-                                  }
-                                  setPuntosACanjear(usar);
-                                }}
-                                style={{
-                                  padding: "9px 16px", borderRadius: 10, cursor: "pointer",
-                                  border: "none", background: COLORS.success, color: "white",
-                                  fontWeight: 800, fontSize: 13.5,
-                                }}
-                              >
-                                Canjear puntos
-                              </button>
-                            )
+                            ) : null
                           )}
                         </div>
 
+                        {/* Regalos: los puntos solo se cambian por estos productos, que deben venir en el ticket */}
+                        {puntosInfo.puedeCanjear && puntosACanjear <= 0 && (
+                          <div style={{ marginTop: 10, display: "grid", gap: 6 }}>
+                            <div style={{ fontSize: 12.5, fontWeight: 700, color: COLORS.muted }}>Cambiar puntos por un regalo:</div>
+                            {REGALOS_PUNTOS.map((r) => {
+                              const alcanza = puntosInfo.saldo >= r.puntos;
+                              const enTicket = subtotalDeRegalo(r.producto) > 0;
+                              return (
+                                <button
+                                  key={r.id}
+                                  disabled={!alcanza}
+                                  onClick={() => {
+                                    if (!enTicket) {
+                                      alert(`Para entregar este regalo, el producto debe venir en el ticket.\n\nPídele al carnicero que agregue: ${r.etiqueta} (${r.producto}).`);
+                                      return;
+                                    }
+                                    if (calcDiscount(combinedTotal()) > 0 || combinedMayoreoDiscount() > 0) {
+                                      alert("Este ticket ya tiene descuento. No se puede combinar con el canje de puntos.");
+                                      return;
+                                    }
+                                    setRegaloElegido(r.id);
+                                    setPuntosACanjear(r.puntos);
+                                  }}
+                                  style={{
+                                    display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8,
+                                    padding: "10px 12px", borderRadius: 10, textAlign: "left",
+                                    border: `1.5px solid ${alcanza ? "rgba(31,122,77,0.35)" : COLORS.border}`,
+                                    background: alcanza ? "white" : "rgba(0,0,0,0.03)",
+                                    color: alcanza ? COLORS.text : COLORS.muted,
+                                    fontWeight: 700, fontSize: 13.5, cursor: alcanza ? "pointer" : "not-allowed",
+                                  }}
+                                >
+                                  <span>🎁 {r.etiqueta}{alcanza && !enTicket ? " · falta en el ticket" : ""}</span>
+                                  <span>{r.puntos} pts</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
                         {puntosACanjear > 0 && (
                           <div style={{ marginTop: 10, fontSize: 12.5, color: COLORS.muted }}>
+                            {(() => { const r = REGALOS_PUNTOS.find((x) => x.id === regaloElegido); return r ? <div style={{ fontWeight: 800, color: COLORS.success, marginBottom: 4 }}>🎁 Regalo: {r.etiqueta} (−${money(descuentoPorPuntos())})</div> : null; })()}
                             Se usarán <b>{puntosACanjear.toLocaleString("es-MX")} pts</b>. Le quedan{" "}
                             <b>{(puntosInfo.saldo - puntosACanjear).toLocaleString("es-MX")}</b>.
                             <div style={{ color: "#a66a10", marginTop: 4 }}>
