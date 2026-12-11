@@ -58,9 +58,38 @@ export async function POST(request: Request) {
       if (error) return NextResponse.json({ error: /duplicate|unique/i.test(error.message) ? "Ya tienes una recarga en revisión. En cuanto la confirmemos puedes avisar otra." : "No se pudo registrar. Intenta de nuevo." }, { status: 400 });
       return NextResponse.json({ success: true });
     }
+    // Recarga con tarjeta: se genera la liga de Mercado Pago; el saldo se abona solo cuando MP confirma el pago
+    if (body?.accion === "recarga_tarjeta") {
+      const monto = Math.round(Number(body?.monto) * 100) / 100;
+      if (!monto || monto < 100 || monto > 20000) return NextResponse.json({ error: "El monto debe ser entre $100 y $20,000." }, { status: 400 });
+      const mpToken = process.env.MP_ACCESS_TOKEN;
+      if (!mpToken) return NextResponse.json({ error: "El pago con tarjeta no está disponible por ahora." }, { status: 500 });
+      const { data: fila, error } = await sb.from("saldo_recargas_linea").insert({ customer_id: customerId, monto, via: "mercado_pago" }).select("id").single();
+      if (error || !fila) return NextResponse.json({ error: "No se pudo iniciar el pago. Intenta de nuevo." }, { status: 500 });
+      const base = "https://sergioscarniceria.com";
+      const mpRes = await fetch("https://api.mercadopago.com/checkout/preferences", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${mpToken}` },
+        body: JSON.stringify({
+          items: [{ title: "Recarga de saldo Sergio's Carnicería", quantity: 1, unit_price: monto, currency_id: "MXN" }],
+          external_reference: `saldo:${fila.id}`,
+          back_urls: { success: `${base}/pedir?recarga=ok`, failure: `${base}/pedir?recarga=fallo`, pending: `${base}/pedir?recarga=pendiente` },
+          auto_return: "approved",
+          notification_url: `${base}/api/mp/webhook`,
+          statement_descriptor: "SERGIOS CARNICERIA",
+        }),
+      });
+      if (!mpRes.ok) {
+        await sb.from("saldo_recargas_linea").update({ estado: "rechazada", motivo_rechazo: "No se pudo crear la liga de pago", resuelta_por: "sistema", resuelta_at: new Date().toISOString() }).eq("id", fila.id);
+        return NextResponse.json({ error: "No se pudo generar la liga de pago. Intenta de nuevo." }, { status: 500 });
+      }
+      const mp = await mpRes.json();
+      await sb.from("saldo_recargas_linea").update({ mp_preference_id: String(mp.id || "") }).eq("id", fila.id);
+      return NextResponse.json({ success: true, init_point: mp.init_point });
+    }
     if (body?.accion === "cancelar_recarga") {
       await sb.from("saldo_recargas_linea").update({ estado: "rechazada", motivo_rechazo: "Cancelada por el cliente", resuelta_por: "cliente", resuelta_at: new Date().toISOString() })
-        .eq("customer_id", customerId).eq("estado", "pendiente");
+        .eq("customer_id", customerId).eq("estado", "pendiente").eq("via", "transferencia");
       return NextResponse.json({ success: true });
     }
 
@@ -110,7 +139,7 @@ export async function POST(request: Request) {
 
     const [{ data: cfgT }, { data: recs }] = await Promise.all([
       sb.from("saldo_config").select("datos_transferencia").eq("id", 1).maybeSingle(),
-      sb.from("saldo_recargas_linea").select("id, monto, estado, motivo_rechazo, created_at, resuelta_por").eq("customer_id", customerId).order("created_at", { ascending: false }).limit(1),
+      sb.from("saldo_recargas_linea").select("id, monto, estado, motivo_rechazo, created_at, resuelta_por").eq("customer_id", customerId).eq("via", "transferencia").order("created_at", { ascending: false }).limit(1),
     ]);
     const ultimaRec = (recs || [])[0] as { id: string; monto: number; estado: string; motivo_rechazo: string | null; created_at: string; resuelta_por: string | null } | undefined;
 
@@ -129,6 +158,7 @@ export async function POST(request: Request) {
       tiene_pin: Boolean(pinRow),
       pendiente: pend ? { id: pend.id, monto: Number(pend.monto), caja: pend.caja } : null,
       datos_transferencia: String(cfgT?.datos_transferencia || ""),
+      tarjeta_en_linea: Boolean(process.env.MP_ACCESS_TOKEN),
       recarga_linea: ultimaRec && (ultimaRec.estado === "pendiente" || (ultimaRec.estado === "rechazada" && ultimaRec.resuelta_por !== "cliente"))
         ? { monto: Number(ultimaRec.monto), estado: ultimaRec.estado, motivo: ultimaRec.motivo_rechazo }
         : null,

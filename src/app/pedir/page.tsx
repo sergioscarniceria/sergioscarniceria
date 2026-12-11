@@ -419,7 +419,12 @@ export default function PedirPage() {
       const pay = params.get("payment");
       const tel = params.get("tel");
       const pin = params.get("pin");
-      if (pay || tel || pin) window.history.replaceState(null, "", "/pedir");
+      const rec = params.get("recarga");
+      if (pay || tel || pin || rec) window.history.replaceState(null, "", "/pedir");
+      if (rec === "ok") setAvisoPago("✅ ¡Recarga recibida! Tu saldo se actualiza en un momento.");
+      else if (rec === "pendiente") setAvisoPago("⏳ Tu pago está en proceso. En cuanto se confirme, se abona tu saldo.");
+      else if (rec === "fallo") setAvisoPago("El pago de tu recarga no se completó. No se te cobró nada; puedes intentarlo de nuevo.");
+      if (rec) setVista("cuenta");
       if (pay === "success") setAvisoPago("✅ ¡Pago recibido! Ya estamos preparando tu pedido.");
       else if (pay === "pending") setAvisoPago("⏳ Tu pago está en proceso. En cuanto se confirme, preparamos tu pedido.");
       else if (pay === "failure") setAvisoPago(`Tu pedido quedó registrado, pero el pago no se completó. Llámanos al 441 118 5767 para terminarlo.`);
@@ -2058,7 +2063,7 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
   const [verPedidos, setVerPedidos] = useState(false);
   const [abrioPedidosSolo, setAbrioPedidosSolo] = useState(false);
   // Saldo a favor (monedero). Solo se muestra si el servidor dice que este cliente ya lo tiene activo.
-  const [saldo, setSaldo] = useState<{ saldo: number; movimientos: { id: string; tipo: string; monto: number; nota: string | null; created_at: string }[]; tiene_pin: boolean; bono_pct: number; bono_minimo: number; puntos_por_100: number ; datos_transferencia: string; recarga_linea: { monto: number; estado: string; motivo: string | null } | null } | null>(null);
+  const [saldo, setSaldo] = useState<{ saldo: number; movimientos: { id: string; tipo: string; monto: number; nota: string | null; created_at: string }[]; tiene_pin: boolean; bono_pct: number; bono_minimo: number; puntos_por_100: number ; datos_transferencia: string; tarjeta_en_linea: boolean; recarga_linea: { monto: number; estado: string; motivo: string | null } | null } | null>(null);
   const [verSaldoMovs, setVerSaldoMovs] = useState(false);
   const [verPin, setVerPin] = useState(false);
   const [pin1, setPin1] = useState("");
@@ -2078,7 +2083,7 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
     (async () => {
       try {
         const x = await llamarSaldo({});
-        if (x?.ok && x.r?.visible) setSaldo({ saldo: Number(x.r.saldo || 0), movimientos: x.r.movimientos || [], tiene_pin: Boolean(x.r.tiene_pin), bono_pct: Number(x.r.bono_pct || 0), bono_minimo: Number(x.r.bono_minimo || 0), puntos_por_100: Number(x.r.puntos_por_100 || 0) , datos_transferencia: String(x.r.datos_transferencia || ""), recarga_linea: x.r.recarga_linea || null });
+        if (x?.ok && x.r?.visible) setSaldo({ saldo: Number(x.r.saldo || 0), movimientos: x.r.movimientos || [], tiene_pin: Boolean(x.r.tiene_pin), bono_pct: Number(x.r.bono_pct || 0), bono_minimo: Number(x.r.bono_minimo || 0), puntos_por_100: Number(x.r.puntos_por_100 || 0) , datos_transferencia: String(x.r.datos_transferencia || ""), tarjeta_en_linea: Boolean(x.r.tarjeta_en_linea), recarga_linea: x.r.recarga_linea || null });
       } catch {
         /* sin saldo visible */
       }
@@ -2112,7 +2117,7 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
   const autorizandoRef = useRef(false);
   async function refrescarSaldo() {
     const x = await llamarSaldo({});
-    if (x?.ok && x.r?.visible) setSaldo((s0) => (s0 ? { ...s0, saldo: Number(x.r.saldo || 0), movimientos: x.r.movimientos || [], tiene_pin: Boolean(x.r.tiene_pin), datos_transferencia: String(x.r.datos_transferencia || ""), recarga_linea: x.r.recarga_linea || null } : s0));
+    if (x?.ok && x.r?.visible) setSaldo((s0) => (s0 ? { ...s0, saldo: Number(x.r.saldo || 0), movimientos: x.r.movimientos || [], tiene_pin: Boolean(x.r.tiene_pin), datos_transferencia: String(x.r.datos_transferencia || ""), tarjeta_en_linea: Boolean(x.r.tarjeta_en_linea), recarga_linea: x.r.recarga_linea || null } : s0));
   }
   async function autorizarCobro() {
     if (!cobro || autorizando) return;
@@ -2162,6 +2167,23 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
       else { setMontoRecarga(""); setVerRecarga(false); await refrescarSaldo(); }
     } catch { setMsgRecarga("Error de conexión. Intenta de nuevo."); }
     setEnviandoRecarga(false);
+  }
+
+  // Recarga con tarjeta: liga de Mercado Pago
+  const [verTarjeta, setVerTarjeta] = useState(false);
+  const [montoTarjeta, setMontoTarjeta] = useState("");
+  const [msgTarjeta, setMsgTarjeta] = useState("");
+  const [abriendoPago, setAbriendoPago] = useState(false);
+  async function pagarRecargaConTarjeta() {
+    const m = Number(montoTarjeta);
+    if (!m || m < 100) { setMsgTarjeta("El mínimo para recargar es $100."); return; }
+    setAbriendoPago(true); setMsgTarjeta("");
+    try {
+      const x = await llamarSaldo({ accion: "recarga_tarjeta", monto: m });
+      if (x?.ok && x.r?.init_point) { window.location.href = x.r.init_point; return; }
+      setMsgTarjeta(x?.r?.error || "No se pudo abrir el pago. Intenta de nuevo.");
+    } catch { setMsgTarjeta("Error de conexión. Intenta de nuevo."); }
+    setAbriendoPago(false);
   }
 
   async function guardarPin() {
@@ -2417,6 +2439,22 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
           )}
           {saldo.recarga_linea?.estado === "rechazada" && (
             <div style={{ background: "#fff", borderRadius: 12, padding: 12, fontSize: 14, fontWeight: 700, color: "#b3261e" }}>No pudimos confirmar tu recarga de {dinero(saldo.recarga_linea.monto)}{saldo.recarga_linea.motivo ? `: ${saldo.recarga_linea.motivo}` : ""}. Escríbenos por WhatsApp y lo revisamos.</div>
+          )}
+          {saldo.tarjeta_en_linea && (
+            <>
+              <button onClick={() => { setVerTarjeta(!verTarjeta); setMsgTarjeta(""); }} style={{ minHeight: 46, borderRadius: 12, border: "none", background: C.primary, color: "#fff", fontWeight: 800, fontSize: 15, cursor: "pointer" }}>{verTarjeta ? "Cerrar" : "💳 Recargar con tarjeta"}</button>
+              {verTarjeta && (
+                <div style={{ background: "#fff", borderRadius: 12, padding: 12, display: "flex", flexDirection: "column", gap: 10 }}>
+                  <input type="number" inputMode="decimal" value={montoTarjeta} onChange={(e) => setMontoTarjeta(e.target.value)} placeholder="¿Cuánto quieres recargar?" style={inputStyle} />
+                  <div style={{ display: "flex", gap: 8 }}>
+                    {[500, 1000, 2000].map((v) => <button key={v} onClick={() => setMontoTarjeta(String(v))} style={{ flex: 1, minHeight: 42, borderRadius: 10, border: `1px solid ${C.line}`, background: "#fff", fontWeight: 800, cursor: "pointer" }}>{dinero(v)}</button>)}
+                  </div>
+                  {msgTarjeta && <div style={{ fontSize: 13, fontWeight: 700, color: "#b3261e" }}>{msgTarjeta}</div>}
+                  <button onClick={pagarRecargaConTarjeta} disabled={abriendoPago} style={{ minHeight: 48, borderRadius: 12, border: "none", background: "#1f7a4d", color: "#fff", fontWeight: 800, fontSize: 15, cursor: "pointer" }}>{abriendoPago ? "Abriendo pago…" : "Pagar con tarjeta"}</button>
+                  <div style={{ fontSize: 12, color: C.muted }}>Pago seguro con Mercado Pago. Tu saldo se abona en automático al aprobarse.</div>
+                </div>
+              )}
+            </>
           )}
           {saldo.datos_transferencia && saldo.recarga_linea?.estado !== "pendiente" && (
             <>

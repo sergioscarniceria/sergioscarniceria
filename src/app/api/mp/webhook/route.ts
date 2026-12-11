@@ -103,6 +103,25 @@ export async function POST(req: NextRequest) {
 
     const supabase = createClient(supabaseUrl, supabaseKey);
 
+    // Recarga de saldo con tarjeta: no es un pedido. Se abona una sola vez y solo si MP lo aprobó.
+    if (String(orderId).startsWith("saldo:")) {
+      let resultado = "sin_cambio";
+      if (payment.status === "approved") {
+        const { data, error } = await supabase.rpc("saldo_abonar_recarga_mp", {
+          p_id: String(orderId).slice(6),
+          p_payment_id: String(paymentId),
+          p_pagado: Number(payment.transaction_amount || 0),
+        });
+        if (error) {
+          console.error("Error abonando recarga de saldo MP:", error.message);
+          return NextResponse.json({ error: "saldo" }, { status: 500 });
+        }
+        resultado = String(data);
+      }
+      console.log(`Webhook recarga de saldo: ${orderId} status=${payment.status} resultado=${resultado}`);
+      return NextResponse.json({ received: true, recarga: resultado });
+    }
+
     // Mapear status de MP → nuestro payment_status
     let paymentStatus = "pendiente";
     if (payment.status === "approved") paymentStatus = "pagado";

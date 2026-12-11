@@ -42,14 +42,15 @@ export async function POST(request: Request) {
     if (accion === "rechazar") {
       const { data, error } = await sb.from("saldo_recargas_linea")
         .update({ estado: "rechazada", motivo_rechazo: String(body?.motivo || "").trim().slice(0, 200) || "No encontramos la transferencia", resuelta_por: quien, resuelta_at: new Date().toISOString() })
-        .eq("id", id).eq("estado", "pendiente").select("id");
+        .eq("id", id).eq("estado", "pendiente").eq("via", "transferencia").select("id");
       if (error || !data?.length) return NextResponse.json({ error: "Esta solicitud ya fue resuelta." }, { status: 400 });
       return NextResponse.json({ success: true });
     }
 
     const [{ data: cfg }, { data: filas }] = await Promise.all([
       sb.from("saldo_config").select("datos_transferencia, activo").eq("id", 1).maybeSingle(),
-      sb.from("saldo_recargas_linea").select("id, customer_id, monto, nota, estado, motivo_rechazo, bono, resuelta_por, resuelta_at, created_at").order("created_at", { ascending: false }).limit(60),
+      // Los pagos con tarjeta solo aparecen cuando ya quedaron abonados (los intentos sin pagar no se listan)
+      sb.from("saldo_recargas_linea").select("id, customer_id, monto, nota, estado, motivo_rechazo, bono, resuelta_por, resuelta_at, created_at, via").or("via.eq.transferencia,estado.eq.aprobada").order("created_at", { ascending: false }).limit(60),
     ]);
     const ids = Array.from(new Set((filas || []).map((f) => f.customer_id as string)));
     const { data: clientes } = ids.length ? await sb.from("customers").select("id, name, phone").in("id", ids) : { data: [] as { id: string; name: string; phone: string | null }[] };

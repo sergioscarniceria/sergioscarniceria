@@ -1256,7 +1256,8 @@ export default function CajaPage() {
     const recargasEfectivo = sum(recargas, "efectivo");
     const recargasTarjeta = sum(recargas, "tarjeta");
     const recargasTransferencia = sum(recargas, "transferencia");
-    const totalRecargasSaldo = recargasEfectivo + recargasTarjeta + recargasTransferencia;
+    const recargasMercadoPago = sum(recargas, "mercado_pago");
+    const totalRecargasSaldo = recargasEfectivo + recargasTarjeta + recargasTransferencia + recargasMercadoPago;
     const ventasConSaldo = sum(ventas, "saldo");
 
     const totalVentas = ventasEfectivo + ventasTarjeta + ventasTransferencia + ventasMercadoPago + ventasRepartidor;
@@ -1264,7 +1265,7 @@ export default function CajaPage() {
     const totalEfectivoIngreso = ventasEfectivo + cxcEfectivo + entregasRepartidor + recargasEfectivo;
     const totalTarjeta = ventasTarjeta + cxcTarjeta + recargasTarjeta;
     const totalTransferencia = ventasTransferencia + cxcTransferencia + recargasTransferencia;
-    const totalMercadoPago = ventasMercadoPago + cxcMercadoPago;
+    const totalMercadoPago = ventasMercadoPago + cxcMercadoPago + recargasMercadoPago;
     const totalGeneral = totalEfectivoIngreso + totalTarjeta + totalTransferencia + totalMercadoPago + ventasRepartidor;
 
     // Filtrar gastos posteriores al último corte (si existe)
