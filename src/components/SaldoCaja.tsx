@@ -80,7 +80,7 @@ function ElegirCliente({ clientes, sugerido, onElegir }: { clientes: ClienteMin[
 /** Recarga de saldo: el dinero entra al corte de esta caja y se abona al cliente */
 export function RecargaSaldoModal({ clientes, onClose }: { clientes: ClienteMin[]; onClose: () => void }) {
   const [cliente, setCliente] = useState<ClienteMin | null>(null);
-  const [info, setInfo] = useState<{ saldo: number; bono_pct: number; bono_minimo: number } | null>(null);
+  const [info, setInfo] = useState<{ saldo: number; bono_pct: number; bono_minimo: number; debe: number } | null>(null);
   const [monto, setMonto] = useState("");
   const [metodo, setMetodo] = useState<"efectivo" | "tarjeta" | "transferencia">("efectivo");
   const [error, setError] = useState("");
@@ -92,7 +92,7 @@ export function RecargaSaldoModal({ clientes, onClose }: { clientes: ClienteMin[
     const r = await api({ accion: "consulta", customer_id: c.id });
     if (!r.ok) { setError(String(r.data.error || "No se pudo consultar el saldo.")); return; }
     setCliente(c);
-    setInfo({ saldo: Number(r.data.saldo || 0), bono_pct: Number(r.data.bono_pct || 0), bono_minimo: Number(r.data.bono_minimo || 0) });
+    setInfo({ saldo: Number(r.data.saldo || 0), bono_pct: Number(r.data.bono_pct || 0), bono_minimo: Number(r.data.bono_minimo || 0), debe: Number(r.data.debe || 0) });
   }
 
   const m = Math.round(Number(monto) * 100) / 100;
@@ -147,6 +147,9 @@ export function RecargaSaldoModal({ clientes, onClose }: { clientes: ClienteMin[
                 <button key={x} onClick={() => setMetodo(x)} style={{ ...btn(metodo === x ? C.primary : "#fff", metodo === x ? "#fff" : C.text), flex: 1, fontSize: 14, textTransform: "capitalize" }}>{x}</button>
               ))}
             </div>
+            {info && info.debe > 0 && (
+              <div style={{ fontSize: 14, color: "#8a5a00", fontWeight: 700 }}>Este cliente debe {pesos(info.debe)} de crédito: la recarga se registra normal, pero sin el regalo extra hasta que liquide.</div>
+            )}
             {error && <div style={{ color: C.danger, fontWeight: 700, fontSize: 14 }}>{error}</div>}
             <button onClick={guardar} disabled={guardando} style={btn(C.green)}>{guardando ? "Guardando…" : "Registrar recarga"}</button>
             <button onClick={onClose} style={btn("#fff", C.text)}>Cancelar</button>

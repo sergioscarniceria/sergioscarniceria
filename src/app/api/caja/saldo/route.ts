@@ -46,10 +46,13 @@ export async function POST(request: Request) {
 
       if (accion === "consulta") {
         const { data: pinRow } = await sb.from("saldo_pines").select("customer_id").eq("customer_id", customerId).maybeSingle();
-        const conBono = cli.customer_type !== "mayoreo" && Number(cli.discount_percent || 0) <= 0;
+        // El regalo por recarga aplica a cualquier cliente (mayoreo incluido) que no deba crédito
+        const { data: adeudo } = await sb.rpc("saldo_adeudo_cxc", { p_customer_id: customerId });
+        const debe = Number(adeudo || 0);
+        const conBono = debe <= 0;
         return NextResponse.json({
           success: true, nombre: cli.name, saldo: await saldoDe(customerId), tiene_pin: Boolean(pinRow),
-          bono_pct: conBono ? Number(cfg?.bono_pct || 0) : 0, bono_minimo: Number(cfg?.bono_minimo || 0),
+          bono_pct: conBono ? Number(cfg?.bono_pct || 0) : 0, bono_minimo: Number(cfg?.bono_minimo || 0), debe,
         });
       }
 
