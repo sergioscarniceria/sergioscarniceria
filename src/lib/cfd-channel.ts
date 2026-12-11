@@ -20,8 +20,9 @@ export type CfdItemLine = {
 
 export type CfdMessage =
   | { type: "heartbeat" }
-  | { type: "venta_activa"; items: CfdItemLine[]; total: number; customerName?: string }
-  | { type: "ticket_listo"; total: number; customerName?: string; folio?: string }
+  // puntos: los que junta con esta compra (se abonan al pagar en caja). saldoPuntos: los que ya trae.
+  | { type: "venta_activa"; items: CfdItemLine[]; total: number; customerName?: string; puntos?: number; saldoPuntos?: number | null }
+  | { type: "ticket_listo"; total: number; customerName?: string; folio?: string; puntos?: number; saldoPuntos?: number | null }
   | { type: "pago_confirmado"; total: number; customerName?: string; method?: string }
   | { type: "idle" };
 

@@ -201,6 +201,8 @@ const [lastSavedFolio, setLastSavedFolio] = useState("");
 
 const [customerMode, setCustomerMode] = useState<"general" | "existente">("general");
 const [selectedCustomerId, setSelectedCustomerId] = useState("");
+// Puntos que ya trae el cliente elegido (para saludarlo en la pantalla del cliente)
+const [saldoPuntosCliente, setSaldoPuntosCliente] = useState<number | null>(null);
 // El descuento mayoreo se lee del cliente, no se elige en Mostrador
 const [printTicketData, setPrintTicketData] = useState<{
   folio: string;
@@ -300,10 +302,38 @@ const [scaleConnected, setScaleConnected] = useState<boolean>(false);
     };
   }, []);
 
+  // Saldo de puntos del cliente elegido
+  useEffect(() => {
+    let vivo = true;
+    setSaldoPuntosCliente(null);
+    if (customerMode !== "existente" || !selectedCustomerId) return;
+    (async () => {
+      const { data, error } = await supabase.rpc("puntos_de_cliente", { p_customer_id: selectedCustomerId });
+      if (!vivo || error) return;
+      const r = Array.isArray(data) ? data[0] : data;
+      if (r) setSaldoPuntosCliente(Number(r.saldo || 0));
+    })();
+    return () => { vivo = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customerMode, selectedCustomerId]);
+
   // ─── Emitir al display del cliente (BroadcastChannel) ───
   useEffect(() => {
+    // Cliente identificado (tarjeta escaneada o elegido de la lista): se le saluda por su nombre
+    const cliente = customerMode === "existente" ? customers.find((c) => c.id === selectedCustomerId) : undefined;
+    const nombreCliente = cliente?.name ? cliente.name.trim().split(/\s+/)[0] : undefined;
+    // Misma regla que Caja: mayoreo y clientes con descuento no juntan puntos; se excluyen los
+    // productos marcados "no dan puntos". Se abonan al pagar, aquí solo se le avisa cuántos serán.
+    const juntaPuntos = !!cliente && cliente.customer_type !== "mayoreo" && Number(cliente.discount_percent || 0) <= 0;
+    const noDanPuntos = new Set(products.filter((p) => (p as { is_excluded_from_points?: boolean }).is_excluded_from_points).map((p) => p.name));
+    const puntos = juntaPuntos
+      ? Math.floor(items.reduce((acc, i) => acc + (noDanPuntos.has(i.product) ? 0 : itemSubtotal(i)), 0) / 100)
+      : undefined;
+    const saldoPuntos = juntaPuntos ? saldoPuntosCliente : undefined;
+
     if (items.length === 0) {
-      sendCfd("mostrador", { type: "idle" });
+      if (nombreCliente) sendCfd("mostrador", { type: "venta_activa", items: [], total: 0, customerName: nombreCliente, puntos, saldoPuntos });
+      else sendCfd("mostrador", { type: "idle" });
       return;
     }
     const cfdItems: CfdItemLine[] = items.map((i) => ({
@@ -315,8 +345,9 @@ const [scaleConnected, setScaleConnected] = useState<boolean>(false);
       is_fixed_price_piece: i.is_fixed_price_piece,
     }));
     const cfdTotal = items.reduce((acc, i) => acc + itemSubtotal(i), 0);
-    sendCfd("mostrador", { type: "venta_activa", items: cfdItems, total: cfdTotal });
-  }, [items]);
+    sendCfd("mostrador", { type: "venta_activa", items: cfdItems, total: cfdTotal, customerName: nombreCliente, puntos, saldoPuntos });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, customerMode, selectedCustomerId, customers, products, saldoPuntosCliente]);
 
   // Heartbeat cada 5s para que el display sepa que estamos activos
   useEffect(() => {
@@ -348,7 +379,7 @@ const [scaleConnected, setScaleConnected] = useState<boolean>(false);
       () =>
         supabase
           .from("products")
-          .select("id, name, price, category, fixed_piece_price, is_excluded_from_discount, availability, agotado_fecha")
+          .select("id, name, price, category, fixed_piece_price, is_excluded_from_discount, is_excluded_from_points, availability, agotado_fecha")
           .eq("is_active", true)
           .order("category", { ascending: true })
           .order("name", { ascending: true }),
@@ -1157,12 +1188,26 @@ if (pulledOrderId) {
    smartPrintTicket(ticketForPrint);
 
    // Notificar al display del cliente que el ticket está listo
-   sendCfd("mostrador", { type: "ticket_listo", total: ticketTotal, customerName, folio });
+   {
+     const cli = customerId ? customers.find((c) => c.id === customerId) : undefined;
+     const junta = !!cli && cli.customer_type !== "mayoreo" && Number(cli.discount_percent || 0) <= 0 && !(saveDiscount > 0);
+     const noDan = new Set(products.filter((p) => (p as { is_excluded_from_points?: boolean }).is_excluded_from_points).map((p) => p.name));
+     const puntos = junta ? Math.floor(savedItems.reduce((acc, i) => acc + (noDan.has(i.product) ? 0 : itemSubtotal(i)), 0) / 100) : undefined;
+     sendCfd("mostrador", {
+       type: "ticket_listo", total: ticketTotal, folio,
+       customerName: cli ? cli.name.trim().split(/\s+/)[0] : customerName,
+       puntos, saldoPuntos: junta ? saldoPuntosCliente : undefined,
+     });
+   }
 
    setLastSavedFolio(folio);
 setItems([]);
 setPulledOrderId(null);
 setPulledInfo(null);
+// La siguiente venta empieza como público en general: así el próximo cliente no hereda
+// el nombre (ni los puntos) del que se acaba de atender.
+setCustomerMode("general");
+setSelectedCustomerId("");
 setSelectedProduct("");
 setSelectedCategory(null);
 setSearch("");

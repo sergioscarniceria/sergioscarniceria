@@ -61,7 +61,11 @@ export default function DisplayMostradorPage() {
   const [mode, setMode] = useState<DisplayMode>("idle");
   const [items, setItems] = useState<CfdItemLine[]>([]);
   const [total, setTotal] = useState(0);
+  const doneUntil = useRef(0);
   const [customerName, setCustomerName] = useState("");
+  // Puntos del cliente identificado: los de esta compra y los que ya traía
+  const [puntos, setPuntos] = useState<number | null>(null);
+  const [saldoPuntos, setSaldoPuntos] = useState<number | null>(null);
   const [folio, setFolio] = useState("");
   const [fraseIdx, setFraseIdx] = useState(0);
 
@@ -137,8 +141,14 @@ export default function DisplayMostradorPage() {
     const unsub = listenCfd("mostrador", (msg: CfdMessage) => {
       resetHeartbeat();
 
+      // Mientras se muestra "Tu ticket está listo", el vaciado del carrito en Mostrador no
+      // debe quitar esa pantalla; solo una venta nueva con productos la reemplaza.
+      const enListo = Date.now() < doneUntil.current;
+      if (enListo && (msg.type === "idle" || (msg.type === "venta_activa" && msg.items.length === 0))) return;
+
       if (msg.type === "venta_activa") {
         if (doneTimer.current) clearTimeout(doneTimer.current);
+        doneUntil.current = 0;
         if (msg.items.length > prevItemCount.current) {
           setLastAddedIdx(msg.items.length - 1);
         }
@@ -146,6 +156,8 @@ export default function DisplayMostradorPage() {
         setItems(msg.items);
         setTotal(msg.total);
         setCustomerName(msg.customerName || "");
+        setPuntos(typeof msg.puntos === "number" ? msg.puntos : null);
+        setSaldoPuntos(typeof msg.saldoPuntos === "number" ? msg.saldoPuntos : null);
         setMode("active");
       }
 
@@ -153,8 +165,11 @@ export default function DisplayMostradorPage() {
         setTotal(msg.total);
         setFolio(msg.folio || "");
         setCustomerName(msg.customerName || "");
+        setPuntos(typeof msg.puntos === "number" ? msg.puntos : null);
+        setSaldoPuntos(typeof msg.saldoPuntos === "number" ? msg.saldoPuntos : null);
         setFraseIdx(Math.floor(Math.random() * FRASES_TICKET.length));
         setMode("done");
+        doneUntil.current = Date.now() + DONE_TIMEOUT;
         doneTimer.current = setTimeout(() => {
           setMode("idle");
           setItems([]);
@@ -327,15 +342,27 @@ export default function DisplayMostradorPage() {
             <div style={{ display: "flex", alignItems: "center", gap: 20 }}>
               <img src="/logo-sm.png" alt="" style={{ width: 50, height: "auto" }} />
               <div>
-                <div style={{ fontSize: 30, fontWeight: 800, color: C.primary, letterSpacing: -0.5 }}>Tu pedido</div>
-                {customerName && customerName !== "MOSTRADOR" && (
-                  <div style={{ fontSize: 18, color: C.accent, fontWeight: 600 }}>{customerName}</div>
+                {customerName && customerName !== "MOSTRADOR" ? (
+                  <>
+                    <div style={{ fontSize: 34, fontWeight: 800, color: C.primary, letterSpacing: -0.5 }}>¡Bienvenido, {customerName}!</div>
+                    <div style={{ fontSize: 18, color: C.muted, fontWeight: 600 }}>Gracias por comprar en Sergio&apos;s Carnicería</div>
+                  </>
+                ) : (
+                  <div style={{ fontSize: 30, fontWeight: 800, color: C.primary, letterSpacing: -0.5 }}>Tu pedido</div>
                 )}
               </div>
             </div>
-            <div style={{ fontSize: 16, color: C.muted, fontWeight: 600 }}>
-              {items.length} producto{items.length !== 1 ? "s" : ""}
-            </div>
+            {puntos !== null ? (
+              <div style={{ textAlign: "right", padding: "10px 18px", borderRadius: 16, background: "#e8f3ec", border: "1px solid #9cc9ae" }}>
+                <div style={{ fontSize: 14, color: "#1f5c3b", fontWeight: 700 }}>Con esta compra juntas</div>
+                <div style={{ fontSize: 30, color: "#1f5c3b", fontWeight: 900, lineHeight: 1.1 }}>⭐ {puntos} punto{puntos !== 1 ? "s" : ""}</div>
+                {saldoPuntos !== null && <div style={{ fontSize: 14, color: "#1f5c3b", fontWeight: 600 }}>Ya tienes {saldoPuntos}</div>}
+              </div>
+            ) : (
+              <div style={{ fontSize: 16, color: C.muted, fontWeight: 600 }}>
+                {items.length} producto{items.length !== 1 ? "s" : ""}
+              </div>
+            )}
           </div>
 
           {/* Column headers */}
@@ -443,6 +470,20 @@ export default function DisplayMostradorPage() {
           }}>
             ${Math.ceil(total).toLocaleString("es-MX")}
           </div>
+
+          {customerName && customerName !== "MOSTRADOR" && (
+            <div style={{ fontSize: 26, fontWeight: 800, color: C.text, marginTop: -14, marginBottom: 16 }}>
+              ¡Muchas gracias, {customerName}!
+            </div>
+          )}
+          {puntos !== null && puntos > 0 && (
+            <div style={{ padding: "12px 28px", borderRadius: 18, background: "#e8f3ec", border: "1px solid #9cc9ae", marginBottom: 20, textAlign: "center" }}>
+              <div style={{ fontSize: 26, fontWeight: 900, color: "#1f5c3b" }}>⭐ Esta compra te da {puntos} punto{puntos !== 1 ? "s" : ""}</div>
+              <div style={{ fontSize: 16, fontWeight: 600, color: "#1f5c3b" }}>
+                Se abonan al pagar en caja{saldoPuntos !== null ? ` · vas a tener ${saldoPuntos + puntos}` : ""}
+              </div>
+            </div>
+          )}
 
           {/* Pasa a caja box */}
           <div style={{
