@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { enviarPorWhatsApp, textoAbono } from "@/lib/whatsappEnvio";
 import { getCaja } from "@/lib/caja";
+import SelectorCaja from "@/components/SelectorCaja";
 
 function quienCobra(): string | null {
   // Con la clave de administrador no hay nombre de empleado: se guarda el rol ("admin")
@@ -477,11 +478,7 @@ export default function NuevoPagoCxcPage() {
           <div>
             <h1 style={{ margin: 0, color: COLORS.text }}>
               Registrar pago CxC{" "}
-              {cajaAqui && (
-                <span style={{ fontSize: 14, fontWeight: 800, padding: "4px 10px", borderRadius: 999, background: cajaAqui === 2 ? "#1f5c3b" : "rgba(92,27,17,0.10)", color: cajaAqui === 2 ? "#fff" : COLORS.text, verticalAlign: "middle" }}>
-                  Esta es la Caja {cajaAqui}
-                </span>
-              )}
+              {cajaAqui && <SelectorCaja etiqueta="Esta es la Caja" />}
             </h1>
             <p style={{ margin: "6px 0 0 0", color: COLORS.muted }}>
               Aplica un abono a un cliente con crédito

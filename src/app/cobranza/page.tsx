@@ -12,6 +12,7 @@ import { logAudit } from "@/lib/audit-log";
 import QrScanner from "@/components/QrScanner";
 import { enviarPorWhatsApp, textoTicket, textoPagare } from "@/lib/whatsappEnvio";
 import { getCaja } from "@/lib/caja";
+import SelectorCaja from "@/components/SelectorCaja";
 import { RecargaSaldoModal, PagoSaldoModal } from "@/components/SaldoCaja";
 
 // Regalos por puntos (1 punto = $1): los únicos productos por los que se cambian puntos.
@@ -2783,7 +2784,7 @@ if (cashError) {
       <div style={shellStyle}>
         <div style={topBarStyle}>
           <div>
-            <h1 style={{ margin: 0, color: COLORS.text }}>Cobranza <span style={{ fontSize: 14, fontWeight: 800, padding: "4px 10px", borderRadius: 999, background: getCaja() === 2 ? "#1f5c3b" : "rgba(92,27,17,0.10)", color: getCaja() === 2 ? "#fff" : COLORS.text, verticalAlign: "middle" }}>Caja {getCaja()}</span></h1>
+            <h1 style={{ margin: 0, color: COLORS.text }}>Cobranza <SelectorCaja /></h1>
             <p style={{ margin: "6px 0 0 0", color: COLORS.muted }}>
               Cajera: <strong>{cashierName}</strong>
             </p>
