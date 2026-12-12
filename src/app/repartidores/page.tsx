@@ -26,7 +26,7 @@ type Order = {
   created_at?: string | null;
   payment_status?: string | null;
   payment_method?: string | null;
-  customers?: { phone?: string | null; address?: string | null } | null;
+  customers?: { phone?: string | null; address?: string | null; delivery_lat?: number | null; delivery_lng?: number | null } | null;
 };
 
 type ViewMode = "todos" | "pendientes" | "en_camino" | "entregados" | "no_entregado";
@@ -171,7 +171,7 @@ export default function RepartidoresPage() {
           id, customer_name, status, delivery_status, delivery_started_at,
           delivered_at, delivery_address, delivery_driver, delivery_date,
           delivery_notes, driver_notes, delivery_lat, delivery_lng, notes, created_at, payment_status, payment_method,
-          customers ( phone, address )
+          customers ( phone, address, delivery_lat, delivery_lng )
         `)
         .not("source", "in", "(mostrador,caja_manual)")
         .gte("created_at", new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString())
@@ -189,7 +189,7 @@ export default function RepartidoresPage() {
           id, customer_name, status, delivery_status, delivery_started_at,
           delivered_at, delivery_address, delivery_driver, delivery_date,
           delivery_notes, driver_notes, delivery_lat, delivery_lng, notes, created_at, payment_status, payment_method,
-          customers ( phone, address )
+          customers ( phone, address, delivery_lat, delivery_lng )
         `)
           .not("source", "in", "(mostrador,caja_manual)")
           .lt("created_at", new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString())
@@ -468,6 +468,14 @@ export default function RepartidoresPage() {
           chofer={driverName}
           pedidos={activeOrders.map((o) => ({ id: o.id, cliente: o.customer_name || "Cliente", direccion: o.delivery_address || o.customers?.address || "", enCamino: o.delivery_status === "en_camino", repartidor: o.delivery_driver || "" }))}
           onSalidaConPedidos={marcarEnCaminoVarios}
+          todos={orders.map((o) => ({
+            id: o.id, cliente: o.customer_name || "Cliente",
+            direccion: o.delivery_address || o.customers?.address || "",
+            lat: o.delivery_lat ?? o.customers?.delivery_lat ?? null, lng: o.delivery_lng ?? o.customers?.delivery_lng ?? null,
+            estado: o.delivery_status || "pendiente", telefono: o.customers?.phone || null,
+          }))}
+          onEntregado={(id) => { const o = orders.find((x) => x.id === id); if (o) markEntregado(o); }}
+          onNoEntregado={(id) => setNoEntregaId(id)}
         />
 
         {/* Driver bar */}

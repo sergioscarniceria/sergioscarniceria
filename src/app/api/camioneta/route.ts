@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { detectarPoblacion } from "@/lib/rutaEntrega";
 
 /**
  * POST /api/camioneta — bitácora de la camioneta de reparto (viajes, gasolina y costo por pedido).
@@ -8,14 +9,6 @@ import { createClient } from "@supabase/supabase-js";
  *  Chofer:  estado | salir | regresar | cancelar_salida | carga
  *  Admin:   resumen | config_vehiculo | config_chofer | anular
  */
-const DESTINOS: [string, RegExp][] = [
-  ["Tequisquiapan", /tequis|\btx\b/i],
-  ["San Juan del Río", /san juan/i],
-  ["Cadereyta", /cadereyta/i],
-  ["Querétaro", /quer[eé]taro|\bqro\b|marqu[eé]s/i],
-  ["Bernal", /bernal/i],
-  ["Ezequiel Montes", /ezequiel|montes/i],
-];
 const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : NaN; };
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -191,7 +184,7 @@ export async function POST(request: Request) {
           const suyos = pedidos.filter((p) => !usados.has(p.id) && p.delivery_driver === v.chofer && p.delivery_started_at && new Date(p.delivery_started_at).getTime() >= ini && new Date(p.delivery_started_at).getTime() <= fin);
           suyos.forEach((p) => usados.add(p.id));
           for (const id of (v.pedidos as string[]) || []) { const p = marcados.get(id); if (p) suyos.push(p); }
-          pedidosPorViaje.set(v.id as string, suyos.map((p) => ({ id: p.id, cliente: p.customer_name || "Cliente", destino: (DESTINOS.find(([, re]) => re.test(p.delivery_address || "")) || ["Otro"])[0] })));
+          pedidosPorViaje.set(v.id as string, suyos.map((p) => ({ id: p.id, cliente: p.customer_name || "Cliente", destino: detectarPoblacion(p.delivery_address).pob.nombre })));
         }
       }
 
