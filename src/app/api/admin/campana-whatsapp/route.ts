@@ -67,7 +67,7 @@ export async function POST(request: Request) {
       const r1 = await fetch("https://content.twilio.com/v1/Content", {
         method: "POST",
         headers: { Authorization: auth, "Content-Type": "application/json" },
-        body: JSON.stringify({ friendly_name: nombreP, language: "es_MX", variables: { "1": "Fernanda" }, types: { "twilio/text": { body: texto } } }),
+        body: JSON.stringify({ friendly_name: nombreP, language: "es_MX", variables: body?.variables && typeof body.variables === "object" ? body.variables : { "1": "Fernanda" }, types: { "twilio/text": { body: texto } } }),
       });
       const j1 = await r1.json();
       if (!r1.ok || !j1.sid) return NextResponse.json({ error: "Twilio no creó la plantilla", detalle: j1 }, { status: 502 });
@@ -97,6 +97,16 @@ export async function POST(request: Request) {
     }
 
     // Ver si Meta ya aprobó una plantilla.
+    // Ver todos los textos registrados y cómo va su revisión (no envía nada).
+    if (body?.accion === "plantillas_listar") {
+      const r = await fetch("https://content.twilio.com/v1/ContentAndApprovals?PageSize=50", { headers: { Authorization: auth } });
+      const j = await r.json();
+      const lista = (j?.contents || []).map((c: { sid: string; friendly_name: string; date_created: string; approval_requests?: { status?: string; rejection_reason?: string } }) => ({
+        sid: c.sid, nombre: c.friendly_name, creada: c.date_created, estado: c.approval_requests?.status || null, rechazo: c.approval_requests?.rejection_reason || null,
+      }));
+      return NextResponse.json({ success: r.ok, plantillas: lista });
+    }
+
     if (body?.accion === "plantilla_estado") {
       const cs = String(body?.content_sid || CONTENT_SID);
       if (!/^HX[0-9a-f]{32}$/.test(cs)) return NextResponse.json({ error: "content_sid inválido" }, { status: 400 });
