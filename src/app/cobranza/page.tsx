@@ -1377,7 +1377,9 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
       return cust.customer_type === "mayoreo" || Number(cust.discount_percent || 0) > 0;
     })();
 
-    if (descuento <= 0 && puntosACanjear <= 0 && !clienteConDescuento && selectedTicket.customer_id && selectedTicket.customer_name !== "MOSTRADOR") {
+    // Clientes de mayoreo o con descuento también juntan puntos, pero a la mitad: 1 punto por cada $200
+    const pesosPorPunto = descuento > 0 || clienteConDescuento ? 200 : 100;
+    if (puntosACanjear <= 0 && selectedTicket.customer_id && selectedTicket.customer_name !== "MOSTRADOR") {
       // Excluir del calculo los productos marcados como "no dan puntos"
       const baseParaPuntos = await (async () => {
         const nombres = (selectedTicket.order_items || []).map((it) => it.product).filter(Boolean);
@@ -1397,7 +1399,7 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
         return Math.max(0, finalTotal - montoExcluido);
       })();
 
-      const pointsEarned = Math.floor(baseParaPuntos / 100) * (method === "saldo" ? PUNTOS_POR_100_CON_SALDO : 1);
+      const pointsEarned = Math.floor(baseParaPuntos / pesosPorPunto) * (method === "saldo" ? PUNTOS_POR_100_CON_SALDO : 1);
       if (pointsEarned > 0) {
         const { data: acct } = await supabase
           .from("loyalty_accounts")
@@ -1601,7 +1603,9 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
       return cust.customer_type === "mayoreo" || Number(cust.discount_percent || 0) > 0;
     })();
 
-    if (descuento <= 0 && puntosACanjear <= 0 && !clienteConDescuento && selectedTicket.customer_id && selectedTicket.customer_name !== "MOSTRADOR") {
+    // Clientes de mayoreo o con descuento también juntan puntos, pero a la mitad: 1 punto por cada $200
+    const pesosPorPunto = descuento > 0 || clienteConDescuento ? 200 : 100;
+    if (puntosACanjear <= 0 && selectedTicket.customer_id && selectedTicket.customer_name !== "MOSTRADOR") {
       // Excluir del calculo los productos marcados como "no dan puntos"
       const baseParaPuntos = await (async () => {
         const nombres = (selectedTicket.order_items || []).map((it) => it.product).filter(Boolean);
@@ -1621,7 +1625,7 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
         return Math.max(0, finalTotal - montoExcluido);
       })();
 
-      const pointsEarned = Math.floor(baseParaPuntos / 100);
+      const pointsEarned = Math.floor(baseParaPuntos / pesosPorPunto);
       if (pointsEarned > 0) {
         const { data: acct } = await supabase
           .from("loyalty_accounts")

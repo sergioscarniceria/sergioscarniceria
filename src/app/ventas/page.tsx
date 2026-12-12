@@ -322,12 +322,14 @@ const [scaleConnected, setScaleConnected] = useState<boolean>(false);
     // Cliente identificado (tarjeta escaneada o elegido de la lista): se le saluda por su nombre
     const cliente = customerMode === "existente" ? customers.find((c) => c.id === selectedCustomerId) : undefined;
     const nombreCliente = cliente?.name ? cliente.name.trim().split(/\s+/)[0] : undefined;
-    // Misma regla que Caja: mayoreo y clientes con descuento no juntan puntos; se excluyen los
+    // Misma regla que Caja: mayoreo y clientes con descuento juntan a la mitad; se excluyen los
     // productos marcados "no dan puntos". Se abonan al pagar, aquí solo se le avisa cuántos serán.
-    const juntaPuntos = !!cliente && cliente.customer_type !== "mayoreo" && Number(cliente.discount_percent || 0) <= 0;
+    const juntaPuntos = !!cliente;
+    // Mayoreo y clientes con descuento juntan 1 punto por cada $200; los demás, por cada $100
+    const pesosPorPunto = cliente && (cliente.customer_type === "mayoreo" || Number(cliente.discount_percent || 0) > 0) ? 200 : 100;
     const noDanPuntos = new Set(products.filter((p) => (p as { is_excluded_from_points?: boolean }).is_excluded_from_points).map((p) => p.name));
     const puntos = juntaPuntos
-      ? Math.floor(items.reduce((acc, i) => acc + (noDanPuntos.has(i.product) ? 0 : itemSubtotal(i)), 0) / 100)
+      ? Math.floor(items.reduce((acc, i) => acc + (noDanPuntos.has(i.product) ? 0 : itemSubtotal(i)), 0) / pesosPorPunto)
       : undefined;
     const saldoPuntos = juntaPuntos ? saldoPuntosCliente : undefined;
 

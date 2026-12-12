@@ -2841,7 +2841,7 @@ function Regalos({ customerId, buscar, onVolver, onEntrar }: { customerId: strin
           </div>
         );
       })}
-      <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.5 }}>Muy pronto podrás canjearlos desde aquí. No dan puntos la carne para barbacoa, las compras con descuento ni los clientes de mayoreo.</div>
+      <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.5 }}>Muy pronto podrás canjearlos desde aquí. La carne para barbacoa no da puntos. Clientes de mayoreo y compras con descuento juntan 1 punto por cada $200.</div>
     </div>
   );
 }
