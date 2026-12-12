@@ -5,6 +5,7 @@ import { descontarInventarioDeVenta } from "@/lib/inventory";
 import { useEffect, useMemo, useState, useCallback } from "react";
 import { getSupabaseClient } from "@/lib/supabase";
 import { itemsSinPesar } from "@/lib/itemSubtotal";
+import CamionetaPanel from "@/components/CamionetaPanel";
 
 // ─── Types ─────────────────────────────────────────────────────
 type Order = {
@@ -234,6 +235,20 @@ export default function RepartidoresPage() {
     await loadOrders(false);
   }
 
+  // Pedidos palomeados al salir en camioneta: quedan "en camino" de una vez, sin marcarlos uno por uno
+  async function marcarEnCaminoVarios(ids: string[]) {
+    const pendientes = orders.filter((o) => ids.includes(o.id) && o.delivery_status !== "en_camino");
+    if (pendientes.length > 0 && driverName.trim()) {
+      const { error } = await supabase.from("orders").update({
+        delivery_status: "en_camino",
+        delivery_started_at: new Date().toISOString(),
+        delivery_driver: driverName.trim(),
+      }).in("id", pendientes.map((o) => o.id));
+      if (error) { alert("La salida se registró, pero no se pudieron marcar los pedidos en camino. Márcalos abajo."); console.log(error); }
+    }
+    await loadOrders(false);
+  }
+
   async function markEntregado(order: Order) {
     setSavingId(order.id);
     const { error } = await supabase.from("orders").update({
@@ -447,6 +462,13 @@ export default function RepartidoresPage() {
           <StatCard label="No entregados" value={stats.noEntregados} color={C.danger} />
           <StatCard label="Tiempo promedio" value={stats.avgTime !== null ? formatMinutes(stats.avgTime) : "—"} color={C.text} />
         </div>
+
+        {/* Bitácora de la camioneta: salidas, regresos y gasolina */}
+        <CamionetaPanel
+          chofer={driverName}
+          pedidos={activeOrders.map((o) => ({ id: o.id, cliente: o.customer_name || "Cliente", direccion: o.delivery_address || o.customers?.address || "", enCamino: o.delivery_status === "en_camino", repartidor: o.delivery_driver || "" }))}
+          onSalidaConPedidos={marcarEnCaminoVarios}
+        />
 
         {/* Driver bar */}
         <div style={{ background: C.cardStrong, border: `1px solid ${C.border}`, borderRadius: 22, padding: 16, boxShadow: C.shadow, marginBottom: 16 }}>

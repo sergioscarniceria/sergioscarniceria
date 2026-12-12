@@ -37,6 +37,7 @@ const moduleCategories = {
       { title: "CRM WhatsApp", href: "/admin/crm", desc: "Lo que sabemos de cada cliente: gustos, pedidos, notas" },
       { title: "Programa de puntos", href: "/admin/puntos", desc: "Puntos por cliente y canje" },
       { title: "Recargas de saldo", href: "/admin/saldo", desc: "Autoriza las recargas por transferencia de tus clientes" },
+      { title: "Bitácora de camioneta", href: "/admin/camioneta", desc: "Gasolina, kilómetros y cuánto cuesta llevar cada pedido" },
       { title: "Analisis por categoria", href: "/admin/categorias", desc: "Utilidad por linea + recuperacion de inversion" },
       { title: "Proveedores / CxP", href: "/admin/proveedores", desc: "Compras y pagos" },
       { title: "Gestión de PINs", href: "/admin/pins", desc: "Accesos por rol" },
