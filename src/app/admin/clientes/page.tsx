@@ -1,5 +1,6 @@
 "use client";
 
+import MapaUbicacion from "@/components/MapaUbicacion";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { getSupabaseClient } from "@/lib/supabase";
@@ -17,6 +18,8 @@ type Customer = {
   customer_type?: string | null;
   discount_percent?: number | null;
   address?: string | null;
+  delivery_lat?: number | null;
+  delivery_lng?: number | null;
   created_at?: string | null;
   credit_enabled?: boolean | null;
   credit_limit?: number | null;
@@ -54,6 +57,9 @@ export default function AdminClientesPage() {
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
+  const [verMapaEdit, setVerMapaEdit] = useState(false);
+  const editandoId = editingCustomer?.id || "";
+  useEffect(() => { setVerMapaEdit(false); }, [editandoId]);
   const [savingEdit, setSavingEdit] = useState(false);
 
   // Portal access
@@ -345,6 +351,8 @@ export default function AdminClientesPage() {
         email: editingCustomer.email?.trim() || null,
         business_name: editingCustomer.business_name?.trim() || null,
         address: editingCustomer.address?.trim() || null,
+        delivery_lat: editingCustomer.delivery_lat ?? null,
+        delivery_lng: editingCustomer.delivery_lng ?? null,
       })
       .eq("id", editingCustomer.id);
 
@@ -388,6 +396,8 @@ export default function AdminClientesPage() {
               email: editingCustomer.email?.trim() || null,
               business_name: editingCustomer.business_name?.trim() || null,
               address: editingCustomer.address?.trim() || null,
+              delivery_lat: editingCustomer.delivery_lat ?? null,
+              delivery_lng: editingCustomer.delivery_lng ?? null,
             }
           : c
       )
@@ -1122,6 +1132,38 @@ export default function AdminClientesPage() {
                   style={textInputStyle}
                   placeholder="Dirección de entrega"
                 />
+              </div>
+
+              <div style={editFieldBlockStyle}>
+                <div style={fieldLabelStyle}>
+                  Ubicación en el mapa {editingCustomer.delivery_lat != null ? "· 📍 marcada" : "· sin marcar"}
+                </div>
+                {verMapaEdit ? (
+                  <>
+                    <MapaUbicacion
+                      valor={editingCustomer.delivery_lat != null && editingCustomer.delivery_lng != null ? { lat: Number(editingCustomer.delivery_lat), lng: Number(editingCustomer.delivery_lng) } : null}
+                      onCambio={(p) => setEditingCustomer((c) => (c ? { ...c, delivery_lat: p.lat, delivery_lng: p.lng } : c))}
+                    />
+                    <div style={{ fontSize: 12, color: COLORS.muted, marginTop: 6 }}>
+                      Arrastra el pin o toca el mapa donde está la casa. Se guarda al dar “Guardar”.
+                    </div>
+                    {editingCustomer.delivery_lat != null && (
+                      <button
+                        onClick={() => setEditingCustomer({ ...editingCustomer, delivery_lat: null, delivery_lng: null })}
+                        style={{ marginTop: 8, border: 0, background: "none", color: COLORS.danger, fontWeight: 700, cursor: "pointer", padding: 0 }}
+                      >
+                        Quitar ubicación
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <button
+                    onClick={() => setVerMapaEdit(true)}
+                    style={{ padding: "10px 14px", borderRadius: 12, border: `1px solid ${COLORS.border}`, background: "white", fontWeight: 700, cursor: "pointer", color: COLORS.text }}
+                  >
+                    {editingCustomer.delivery_lat != null ? "Ver o mover el pin" : "📍 Marcar su casa en el mapa"}
+                  </button>
+                )}
               </div>
 
               <div style={{ display: "flex", gap: 10, marginTop: 16 }}>

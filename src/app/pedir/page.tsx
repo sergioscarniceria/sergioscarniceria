@@ -422,7 +422,9 @@ export default function PedirPage() {
       const tel = params.get("tel");
       const pin = params.get("pin");
       const rec = params.get("recarga");
-      if (pay || tel || pin || rec) window.history.replaceState(null, "", "/pedir");
+      const cta = params.get("cuenta");
+      if (pay || tel || pin || rec || cta) window.history.replaceState(null, "", "/pedir");
+      if (cta) setVista("cuenta");
       if (rec === "ok") setAvisoPago("✅ ¡Recarga recibida! Tu saldo se actualiza en un momento.");
       else if (rec === "pendiente") setAvisoPago("⏳ Tu pago está en proceso. En cuanto se confirme, se abona tu saldo.");
       else if (rec === "fallo") setAvisoPago("El pago de tu recarga no se completó. No se te cobró nada; puedes intentarlo de nuevo.");
@@ -2171,6 +2173,30 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
     setEnviandoRecarga(false);
   }
 
+  // Varias cuentas con un mismo usuario (su cuenta y las de sus negocios)
+  const [cuentas, setCuentas] = useState<{ id: string; nombre: string }[]>([]);
+  const [cambiandoCuenta, setCambiandoCuenta] = useState("");
+  async function llamarCuentas(extra: Record<string, unknown>) {
+    const { data } = await supabase.auth.getSession();
+    const token = data?.session?.access_token;
+    if (!token) return null;
+    const res = await fetch("/api/tienda/cuentas", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ access_token: token, ...extra }) });
+    return { ok: res.ok, r: await res.json().catch(() => ({})) };
+  }
+  useEffect(() => {
+    if (!customerId) { setCuentas([]); return; }
+    (async () => { try { const x = await llamarCuentas({}); setCuentas(x?.ok ? x.r?.cuentas || [] : []); } catch { setCuentas([]); } })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customerId]);
+  async function cambiarCuenta(id: string) {
+    if (cambiandoCuenta || id === customerId) return;
+    setCambiandoCuenta(id);
+    const x = await llamarCuentas({ accion: "cambiar", customer_id: id });
+    if (x?.ok) { window.location.href = "/pedir?cuenta=1"; return; }
+    setCambiandoCuenta("");
+    alert(x?.r?.error || "No se pudo cambiar de cuenta.");
+  }
+
   // Recarga con tarjeta: liga de Mercado Pago
   const [verTarjeta, setVerTarjeta] = useState(false);
   const [montoTarjeta, setMontoTarjeta] = useState("");
@@ -2400,6 +2426,24 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
             <div style={{ fontSize: 13, opacity: 0.9 }}>{qrGrande ? "Muestra este código en el mostrador o en caja" : "Toca para agrandar y mostrarla en la carnicería"}</div>
           </div>
         </button>
+      )}
+
+      {/* Cambiar entre sus cuentas (solo clientes con varias cuentas ligadas) */}
+      {cuentas.length > 1 && (
+        <div style={{ ...tarjeta, display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ fontSize: 14, fontWeight: 800 }}>Tus cuentas</div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {cuentas.map((c) => {
+              const activa = c.id === customerId;
+              return (
+                <button key={c.id} onClick={() => cambiarCuenta(c.id)} disabled={Boolean(cambiandoCuenta)} style={{ minHeight: 42, padding: "0 14px", borderRadius: 999, border: activa ? "none" : `1px solid ${C.line}`, background: activa ? C.primary : "#fff", color: activa ? "#fff" : C.text, fontWeight: 800, cursor: "pointer" }}>
+                  {cambiandoCuenta === c.id ? "Cambiando…" : `${activa ? "✓ " : ""}${c.nombre}`}
+                </button>
+              );
+            })}
+          </div>
+          <div style={{ fontSize: 12, color: C.muted }}>Lo que pidas, tus puntos, tu saldo y tu crédito son de la cuenta marcada.</div>
+        </div>
       )}
 
       {/* Caja pide autorizar un cobro con saldo */}

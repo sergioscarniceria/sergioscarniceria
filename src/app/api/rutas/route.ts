@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { detectarPoblacion, ordenarRuta } from "@/lib/rutaEntrega";
+import { detectarPoblacion, ordenarRuta, ubicar } from "@/lib/rutaEntrega";
 
 /**
  * POST /api/rutas — pedidos fuera de Ezequiel Montes para un día, y clientes que viven en esas
@@ -46,22 +46,26 @@ export async function POST(request: Request) {
 
     // Pedidos del día con dirección fuera de Ezequiel Montes
     const { data: ords } = await sb.from("orders")
-      .select("id, customer_id, customer_name, delivery_address, delivery_lat, delivery_lng, delivery_status, status, payment_status, delivery_driver, customers ( phone )")
+      .select("id, customer_id, customer_name, delivery_address, delivery_lat, delivery_lng, delivery_status, status, payment_status, delivery_driver, customers ( phone, delivery_lat, delivery_lng )")
       .eq("delivery_date", fecha).neq("status", "cancelado").not("source", "in", "(mostrador,caja_manual)")
       .not("delivery_address", "is", null).range(0, 999);
-    const pedidos = (ords || []).map((o) => {
+    const pedidos = (ords || []).map((o0) => {
+      // Si el pedido no trae pin, se usa el que el cliente tenga guardado
+      const cu = o0.customers as unknown as { delivery_lat?: number | null; delivery_lng?: number | null } | null;
+      const o = { ...o0, delivery_lat: o0.delivery_lat ?? cu?.delivery_lat ?? null, delivery_lng: o0.delivery_lng ?? cu?.delivery_lng ?? null };
       const det = detectarPoblacion(o.delivery_address as string);
       const tienePin = o.delivery_lat != null && o.delivery_lng != null;
-      return { ...o, poblacion: det.pob.nombre, segura: det.segura || tienePin };
+      const poblacion = tienePin ? ubicar({ id: o.id as string, direccion: "", lat: o.delivery_lat as number, lng: o.delivery_lng as number }).poblacion : det.pob.nombre;
+      return { ...o, poblacion, segura: det.segura || tienePin };
     }).filter((o) => o.segura && o.poblacion !== "Ezequiel Montes");
     const orden = ordenarRuta(pedidos.map((p) => ({ id: p.id as string, direccion: (p.delivery_address as string) || "", lat: p.delivery_lat as number | null, lng: p.delivery_lng as number | null })));
     const poblaciones = Array.from(new Set(orden.map((id) => pedidos.find((p) => p.id === id)!.poblacion)));
     const conPedido = new Set(pedidos.map((p) => p.customer_id).filter(Boolean) as string[]);
 
     // Clientes con dirección en esas poblaciones (para ofrecerles aprovechar la ruta)
-    const clientesTodos: { id: string; name: string | null; phone: string | null; address: string | null }[] = [];
+    const clientesTodos: { id: string; name: string | null; phone: string | null; address: string | null; delivery_lat: number | null; delivery_lng: number | null }[] = [];
     for (let i = 0; ; i += 1000) {
-      const { data } = await sb.from("customers").select("id, name, phone, address").range(i, i + 999);
+      const { data } = await sb.from("customers").select("id, name, phone, address, delivery_lat, delivery_lng").range(i, i + 999);
       clientesTodos.push(...((data as typeof clientesTodos) || []));
       if (!data || data.length < 1000) break;
     }
@@ -77,7 +81,9 @@ export async function POST(request: Request) {
     const clientes = clientesTodos.flatMap((c) => {
       const tel = tel10(c.phone);
       if (!tel || vistos.has(tel)) return [];
-      const det = detectarPoblacion(c.address);
+      const conPin = c.delivery_lat != null && c.delivery_lng != null;
+      const det0 = detectarPoblacion(c.address);
+      const det = conPin ? { segura: true, pob: { nombre: ubicar({ id: c.id, direccion: "", lat: c.delivery_lat, lng: c.delivery_lng }).poblacion } } : det0;
       if (!det.segura || !poblaciones.includes(det.pob.nombre)) return [];
       vistos.add(tel);
       return [{ id: c.id, nombre: c.name || "Cliente", telefono: tel, direccion: c.address || "", poblacion: det.pob.nombre,
