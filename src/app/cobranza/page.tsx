@@ -13,6 +13,7 @@ import QrScanner from "@/components/QrScanner";
 import { enviarPorWhatsApp, textoTicket, textoPagare } from "@/lib/whatsappEnvio";
 import { getCaja } from "@/lib/caja";
 import SelectorCaja from "@/components/SelectorCaja";
+import { puntosPorBloque, esEntregaADomicilio } from "@/lib/puntos";
 import { RecargaSaldoModal, PagoSaldoModal } from "@/components/SaldoCaja";
 
 // Regalos por puntos (1 punto = $1): los únicos productos por los que se cambian puntos.
@@ -77,6 +78,7 @@ type Ticket = {
   customer_name?: string | null;
   status?: string | null;
   source?: string | null;
+  delivery_address?: string | null;
   notes?: string | null;
   created_at?: string | null;
   payment_status?: string | null;
@@ -571,14 +573,14 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
     const [pendientesRes, pagadosRes] = await Promise.all([
       supabase
         .from("orders")
-        .select("id, customer_id, customer_name, status, source, notes, created_at, payment_status, payment_method, paid_at, canceled_at, attendant_name, discount_amount, discount_percent, order_items(*)")
+        .select("id, customer_id, customer_name, status, source, delivery_address, notes, created_at, payment_status, payment_method, paid_at, canceled_at, attendant_name, discount_amount, discount_percent, order_items(*)")
         .or("payment_status.eq.pendiente,payment_status.is.null")
         .gte("created_at", pendientesSince)
         .order("created_at", { ascending: false })
         .limit(100),
       supabase
         .from("orders")
-        .select("id, customer_id, customer_name, status, source, notes, created_at, payment_status, payment_method, paid_at, canceled_at, attendant_name, discount_amount, discount_percent, order_items(*)")
+        .select("id, customer_id, customer_name, status, source, delivery_address, notes, created_at, payment_status, payment_method, paid_at, canceled_at, attendant_name, discount_amount, discount_percent, order_items(*)")
         .eq("payment_status", "pagado")
         .gte("created_at", pagadosSince)
         .order("created_at", { ascending: false })
@@ -886,7 +888,7 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
     const { data, error } = await supabase
       .from("orders")
       .select(
-        "id, customer_id, customer_name, status, source, notes, created_at, payment_status, payment_method, paid_at, canceled_at, attendant_name, discount_amount, discount_percent, order_items(*)"
+        "id, customer_id, customer_name, status, source, delivery_address, notes, created_at, payment_status, payment_method, paid_at, canceled_at, attendant_name, discount_amount, discount_percent, order_items(*)"
       )
       .eq("id", id)
       .single();
@@ -906,7 +908,7 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
     if (extraTickets.some((t) => t.id === id)) return;
     const { data, error } = await supabase
       .from("orders")
-      .select("id, customer_id, customer_name, status, source, notes, created_at, payment_status, payment_method, paid_at, canceled_at, attendant_name, discount_amount, discount_percent, order_items(*)")
+      .select("id, customer_id, customer_name, status, source, delivery_address, notes, created_at, payment_status, payment_method, paid_at, canceled_at, attendant_name, discount_amount, discount_percent, order_items(*)")
       .eq("id", id)
       .single();
     if (error || !data) { alert("No se pudo agregar el ticket"); return; }
@@ -1019,7 +1021,7 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
       const { data, error } = await supabase
         .from("orders")
         .select(
-          "id, customer_id, customer_name, status, source, notes, created_at, payment_status, payment_method, paid_at, canceled_at, attendant_name, discount_amount, discount_percent, order_items(*)"
+          "id, customer_id, customer_name, status, source, delivery_address, notes, created_at, payment_status, payment_method, paid_at, canceled_at, attendant_name, discount_amount, discount_percent, order_items(*)"
         )
         .eq("id", full)
         .single();
@@ -1035,7 +1037,7 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
       const { data, error } = await supabase
         .from("orders")
         .select(
-          "id, customer_id, customer_name, status, source, notes, created_at, payment_status, payment_method, paid_at, canceled_at, attendant_name, discount_amount, discount_percent, order_items(*)"
+          "id, customer_id, customer_name, status, source, delivery_address, notes, created_at, payment_status, payment_method, paid_at, canceled_at, attendant_name, discount_amount, discount_percent, order_items(*)"
         )
         .ilike("id", `${shortCode}%`)
         .order("created_at", { ascending: false })
@@ -1400,7 +1402,7 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
         return Math.max(0, finalTotal - montoExcluido);
       })();
 
-      const pointsEarned = Math.floor(baseParaPuntos / pesosPorPunto) * (method === "saldo" ? PUNTOS_POR_100_CON_SALDO : 1);
+      const pointsEarned = Math.floor(baseParaPuntos / pesosPorPunto) * puntosPorBloque({ conDescuento: pesosPorPunto === 200, aDomicilio: esEntregaADomicilio(selectedTicket.delivery_address), conSaldo: method === "saldo", puntosConSaldo: PUNTOS_POR_100_CON_SALDO });
       if (pointsEarned > 0) {
         const { data: acct } = await supabase
           .from("loyalty_accounts")
@@ -1626,7 +1628,7 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
         return Math.max(0, finalTotal - montoExcluido);
       })();
 
-      const pointsEarned = Math.floor(baseParaPuntos / pesosPorPunto);
+      const pointsEarned = Math.floor(baseParaPuntos / pesosPorPunto) * puntosPorBloque({ conDescuento: pesosPorPunto === 200, aDomicilio: esEntregaADomicilio(selectedTicket.delivery_address), conSaldo: false });
       if (pointsEarned > 0) {
         const { data: acct } = await supabase
           .from("loyalty_accounts")
@@ -2664,7 +2666,7 @@ if (cashError) {
       const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
       const { data } = await supabase
         .from("orders")
-        .select("id, customer_id, customer_name, status, source, notes, created_at, payment_status, payment_method, paid_at, canceled_at, attendant_name, discount_amount, discount_percent, order_items(*)")
+        .select("id, customer_id, customer_name, status, source, delivery_address, notes, created_at, payment_status, payment_method, paid_at, canceled_at, attendant_name, discount_amount, discount_percent, order_items(*)")
         .in("payment_status", ["pagado", "credito_autorizado", "credito"])
         .gte("created_at", since)
         .order("paid_at", { ascending: false })
@@ -2695,7 +2697,7 @@ if (cashError) {
     if (full) {
       const { data } = await supabase
         .from("orders")
-        .select("id, customer_id, customer_name, status, source, notes, created_at, payment_status, payment_method, paid_at, canceled_at, attendant_name, discount_amount, discount_percent, order_items(*)")
+        .select("id, customer_id, customer_name, status, source, delivery_address, notes, created_at, payment_status, payment_method, paid_at, canceled_at, attendant_name, discount_amount, discount_percent, order_items(*)")
         .eq("id", full)
         .single();
       if (data) {
@@ -2708,7 +2710,7 @@ if (cashError) {
     // Buscar por folio parcial o nombre
     const { data } = await supabase
       .from("orders")
-      .select("id, customer_id, customer_name, status, source, notes, created_at, payment_status, payment_method, paid_at, canceled_at, attendant_name, discount_amount, discount_percent, order_items(*)")
+      .select("id, customer_id, customer_name, status, source, delivery_address, notes, created_at, payment_status, payment_method, paid_at, canceled_at, attendant_name, discount_amount, discount_percent, order_items(*)")
       .or(`id.ilike.${shortCode || q}%,customer_name.ilike.%${q}%`)
       .in("payment_status", ["pagado", "credito_autorizado", "credito", "cancelado"])
       .order("created_at", { ascending: false })
@@ -3421,7 +3423,7 @@ if (cashError) {
                                   // Refrescar ticket
                                   const { data: refreshed } = await supabase
                                     .from("orders")
-                                    .select("id, customer_id, customer_name, status, source, notes, created_at, payment_status, payment_method, paid_at, canceled_at, attendant_name, discount_amount, discount_percent, order_items(*)")
+                                    .select("id, customer_id, customer_name, status, source, delivery_address, notes, created_at, payment_status, payment_method, paid_at, canceled_at, attendant_name, discount_amount, discount_percent, order_items(*)")
                                     .eq("id", selectedTicket.id)
                                     .single();
                                   if (refreshed) setSelectedTicket(refreshed as Ticket);

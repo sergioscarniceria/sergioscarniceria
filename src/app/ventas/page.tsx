@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, useCallback } from "react";
 import { itemSubtotal } from "@/lib/itemSubtotal";
+import { puntosPorBloque, esEntregaADomicilio } from "@/lib/puntos";
 import { getSupabaseClient } from "@/lib/supabase";
 import { resilientQuery } from "@/lib/resilience";
 import { smartPrintTicket, type TicketData } from "@/lib/printer";
@@ -329,7 +330,7 @@ const [scaleConnected, setScaleConnected] = useState<boolean>(false);
     const pesosPorPunto = cliente && (cliente.customer_type === "mayoreo" || Number(cliente.discount_percent || 0) > 0) ? 200 : 100;
     const noDanPuntos = new Set(products.filter((p) => (p as { is_excluded_from_points?: boolean }).is_excluded_from_points).map((p) => p.name));
     const puntos = juntaPuntos
-      ? Math.floor(items.reduce((acc, i) => acc + (noDanPuntos.has(i.product) ? 0 : itemSubtotal(i)), 0) / pesosPorPunto)
+      ? Math.floor(items.reduce((acc, i) => acc + (noDanPuntos.has(i.product) ? 0 : itemSubtotal(i)), 0) / pesosPorPunto) * puntosPorBloque({ conDescuento: pesosPorPunto === 200, aDomicilio: esEntregaADomicilio(pulledInfo?.entrega), conSaldo: false })
       : undefined;
     const saldoPuntos = juntaPuntos ? saldoPuntosCliente : undefined;
 

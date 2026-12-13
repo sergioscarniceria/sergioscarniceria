@@ -15,6 +15,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode";
 import MapaUbicacion, { type Punto } from "@/components/MapaUbicacion";
 import { getSupabaseClient } from "@/lib/supabase";
+import { promoTriplePuntosActiva, PROMO_TRIPLE_PUNTOS, PROMO_TRIPLE_HASTA } from "@/lib/puntos";
 import { RECIPES, type Recipe } from "@/lib/recetas";
 
 type Product = {
@@ -2549,7 +2550,7 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
       </div>
       <div style={tarjeta}>
         <div style={titulo}>Regalos con mis puntos</div>
-        <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.5 }}>Ganas 1 punto por cada $100 que compras, en la carnicería o en línea.</div>
+        <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.5 }}>{promoTriplePuntosActiva() ? `Hasta el ${PROMO_TRIPLE_HASTA}: ${PROMO_TRIPLE_PUNTOS} puntos por cada $100 comprando en la carnicería o recogiendo tu pedido. A domicilio, 1 punto por cada $100.` : "Ganas 1 punto por cada $100 que compras, en la carnicería o en línea."}</div>
         {CANJES.map((g) => {
           const alcanza = info.puntos >= g.puntos;
           return (
@@ -2752,7 +2753,7 @@ function Promos({ onIr }: { onIr: (a: string) => void }) {
   const [abierta, setAbierta] = useState<number | null>(null);
   useEffect(() => {
     (async () => {
-      const { data } = await supabase.from("tienda_promos").select("id, etiqueta, titulo, resumen, detalle, imagen_url, boton_texto, boton_ir").eq("activo", true).order("orden", { ascending: true }).limit(30);
+      const { data } = await supabase.from("tienda_promos").select("id, etiqueta, titulo, resumen, detalle, imagen_url, boton_texto, boton_ir").eq("activo", true).or(`vigente_hasta.is.null,vigente_hasta.gt.${new Date().toISOString()}`).order("orden", { ascending: true }).limit(30);
       setPromos((data as PromoRow[]) || []);
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2825,7 +2826,7 @@ function Regalos({ customerId, buscar, onVolver, onEntrar }: { customerId: strin
             <button onClick={onEntrar} style={{ marginTop: 10, minHeight: 44, padding: "0 18px", borderRadius: 22, border: 0, background: "#fff", color: C.primary, fontWeight: 800, cursor: "pointer" }}>Iniciar sesión</button>
           </>
         )}
-        <div style={{ fontSize: 13, opacity: 0.9, marginTop: 8 }}>Ganas 1 punto por cada $100 que compras.</div>
+        <div style={{ fontSize: 13, opacity: 0.9, marginTop: 8 }}>{promoTriplePuntosActiva() ? `Hasta el ${PROMO_TRIPLE_HASTA}: ${PROMO_TRIPLE_PUNTOS} puntos por cada $100 en la carnicería o si recoges tu pedido.` : "Ganas 1 punto por cada $100 que compras."}</div>
       </div>
       {CANJES.map((g) => {
         const p = buscar(g.producto);
