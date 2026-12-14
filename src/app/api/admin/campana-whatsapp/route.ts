@@ -84,7 +84,7 @@ export async function POST(request: Request) {
       const r2 = await fetch(`https://content.twilio.com/v1/Content/${j1.sid}/ApprovalRequests/whatsapp`, {
         method: "POST",
         headers: { Authorization: auth, "Content-Type": "application/json" },
-        body: JSON.stringify({ name: nombreP, category: "MARKETING" }),
+        body: JSON.stringify({ name: nombreP, category: body?.categoria === "UTILITY" ? "UTILITY" : "MARKETING" }),
       });
       const j2 = await r2.json();
       return NextResponse.json({ success: r2.ok, content_sid: j1.sid, revision: j2 });

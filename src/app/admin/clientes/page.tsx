@@ -8,6 +8,7 @@ import { exportToExcel } from "@/lib/exportExcel";
 import { getAdminSecret } from "@/lib/admin-secret";
 import CustomerCard from "@/components/CustomerCard";
 import { coincideEnAlguno } from "@/lib/search";
+import { enviarPorWhatsApp } from "@/lib/whatsappEnvio";
 
 type Customer = {
   id: string;
@@ -50,6 +51,24 @@ function money(value?: number | null) {
 
 export default function AdminClientesPage() {
   const supabase = getSupabaseClient();
+
+  /** Manda el recordatorio de adeudo desde el WhatsApp de la carnicería (sin costo). */
+  async function recordarAdeudo(c: Customer) {
+    try {
+      const { data: ses } = await supabase.auth.getSession();
+      const res = await fetch("/api/admin/cobranza-whatsapp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accion: "uno", customer_id: c.id, access_token: ses.session?.access_token || "" }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d?.success) { alert(d?.error || "No se pudo consultar el adeudo."); return; }
+      if (!(Number(d.debe) > 0)) { alert(`${c.name} no tiene adeudo de crédito en este momento.`); return; }
+      await enviarPorWhatsApp(c.phone, String(d.texto || ""));
+    } catch {
+      alert("Sin conexión. Intenta de nuevo.");
+    }
+  }
 
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [search, setSearch] = useState("");
@@ -748,6 +767,10 @@ export default function AdminClientesPage() {
                   >
                     💬 Ver CRM
                   </Link>
+
+                  <button onClick={() => recordarAdeudo(c)} style={whatsappButtonStyle}>
+                    Recordar adeudo por WhatsApp
+                  </button>
 
                   {c.phone && c.client_pin && (
                     <button
