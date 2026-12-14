@@ -58,6 +58,16 @@ export async function POST(request: Request) {
     // Mayoreo recibe otro texto (sin regalo de pastor). Si aún no hay plantilla aprobada, no se les envía.
     const { data: cfgMay } = await supabase.from("campana_config").select("value").eq("key", "content_sid_mayoreo").maybeSingle();
     const CONTENT_SID_MAYOREO: string | null = cfgMay?.value || null;
+    // Campaña de saldo a favor: otro texto (el mismo para todos) y su propio registro de envíos,
+    // para que haber recibido la invitación a la tienda no bloquee este aviso.
+    const esSaldo = body?.campana === "saldo";
+    const campanaEnvio = esSaldo ? "saldo_recarga_v1" : CAMPANA;
+    let CONTENT_SID_SALDO: string | null = null;
+    if (esSaldo) {
+      const { data: cfgSaldo } = await supabase.from("campana_config").select("value").eq("key", "content_sid_saldo").maybeSingle();
+      CONTENT_SID_SALDO = cfgSaldo?.value || null;
+      if (!CONTENT_SID_SALDO) return NextResponse.json({ error: "Falta la plantilla de saldo (content_sid_saldo)" }, { status: 400 });
+    }
 
     // Registrar un texto nuevo y mandarlo a revisión de Meta (no envía nada a clientes).
     if (body?.accion === "plantilla_crear") {
@@ -117,7 +127,7 @@ export async function POST(request: Request) {
 
     // Consultar cómo van los envíos (entregado, leído, fallido) y actualizar el registro.
     if (body?.accion === "estado") {
-      const { data: filas } = await supabase.from("campana_whatsapp_envios").select("id, phone, nombre, twilio_sid, status, error").eq("campana", CAMPANA).order("created_at", { ascending: true });
+      const { data: filas } = await supabase.from("campana_whatsapp_envios").select("id, phone, nombre, twilio_sid, status, error").eq("campana", campanaEnvio).order("created_at", { ascending: true });
       const out = [];
       for (const f of filas || []) {
         let status = f.status;
@@ -157,12 +167,12 @@ export async function POST(request: Request) {
         continue;
       }
       const esMayoreo = cliente.customer_type === "mayoreo";
-      const sidPlantilla = esMayoreo ? CONTENT_SID_MAYOREO : CONTENT_SID;
+      const sidPlantilla = esSaldo ? CONTENT_SID_SALDO : esMayoreo ? CONTENT_SID_MAYOREO : CONTENT_SID;
       if (!sidPlantilla) {
         resultados.push({ phone, ok: false, motivo: "Cliente de mayoreo: su mensaje aún no está aprobado" });
         continue;
       }
-      const { data: previo } = await supabase.from("campana_whatsapp_envios").select("id").eq("campana", CAMPANA).eq("phone", phone).maybeSingle();
+      const { data: previo } = await supabase.from("campana_whatsapp_envios").select("id").eq("campana", campanaEnvio).eq("phone", phone).maybeSingle();
       if (previo && !repetir) {
         resultados.push({ phone, ok: false, motivo: "Ya se le había enviado" });
         continue;
@@ -200,7 +210,7 @@ export async function POST(request: Request) {
         error = e instanceof Error ? e.message : "Error de conexión con Twilio";
       }
 
-      const fila = { campana: CAMPANA, phone, customer_id: cliente.id, nombre, twilio_sid: twilioSid, status, error, updated_at: new Date().toISOString() };
+      const fila = { campana: campanaEnvio, phone, customer_id: cliente.id, nombre, twilio_sid: twilioSid, status, error, updated_at: new Date().toISOString() };
       await supabase.from("campana_whatsapp_envios").upsert(fila, { onConflict: "campana,phone" });
       resultados.push({ phone, nombre, tipo: esMayoreo ? "mayoreo" : "menudeo", ok: Boolean(twilioSid), status, error });
     }
