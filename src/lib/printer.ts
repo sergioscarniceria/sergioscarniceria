@@ -338,7 +338,19 @@ export type TicketData = {
   // Crédito / Pagaré
   dueDate?: string | null;
   creditDays?: number | null;
+  // Puntos del cliente (solo si el ticket va a su nombre): los que tiene y los de esta compra
+  puntos?: number | null;
+  puntosCompra?: number | null;
 };
+
+/** Renglones de puntos para el pie del ticket; vacío si el ticket no va a nombre de un cliente. */
+function renglonesPuntos(ticket: TicketData): string[] {
+  if (ticket.puntos === null || ticket.puntos === undefined) return [];
+  const r = [`TUS PUNTOS: ${Math.floor(Number(ticket.puntos) || 0).toLocaleString("es-MX")}`];
+  if (ticket.puntosCompra && ticket.puntosCompra > 0) r.push(`Con esta compra juntas ${ticket.puntosCompra} mas`);
+  r.push("Cambialos por regalos en caja");
+  return r;
+}
 
 function money(n: number): string {
   return String(Math.ceil(n));
@@ -460,6 +472,18 @@ export function buildTicketBytes(ticket: TicketData): number[] {
     b.push(...CMD.ALIGN_CENTER);
     b.push(...qrCode(ticket.qrData, 5));
     b.push(...line(""));
+    b.push(...CMD.ALIGN_LEFT);
+  }
+
+  // Puntos del cliente
+  const pts = renglonesPuntos(ticket);
+  if (pts.length > 0) {
+    b.push(...separatorLine("-"));
+    b.push(...CMD.ALIGN_CENTER);
+    b.push(...CMD.BOLD_ON);
+    b.push(...line(pts[0]));
+    b.push(...CMD.BOLD_OFF);
+    for (const t of pts.slice(1)) b.push(...line(t));
     b.push(...CMD.ALIGN_LEFT);
   }
 
@@ -772,6 +796,7 @@ export async function browserPrintTicket(ticket: TicketData): Promise<void> {
     ${ticket.change && ticket.change > 0 ? `<tr><td>Cambio</td><td style="text-align:right">$${money(ticket.change)}</td></tr>` : ""}
   </table>
   ${qrHtml}
+  ${renglonesPuntos(ticket).length > 0 ? `<div class="sep"></div><div style="text-align:center">${renglonesPuntos(ticket).map((t, i) => `<div style="${i === 0 ? "font-weight:bold;font-size:14px" : "font-size:11px"}">${escTxt(t)}</div>`).join("")}</div>` : ""}
   <div class="sep"></div>
   <div class="footer">
     <div>sergioscarniceria.com</div>

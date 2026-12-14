@@ -1188,14 +1188,16 @@ if (pulledOrderId) {
      deliveryAddress: pulledInfo?.entrega || null,
      driverNotes: pulledInfo?.repartidor || null,
    };
-   smartPrintTicket(ticketForPrint);
-
-   // Notificar al display del cliente que el ticket está listo
+   // Notificar al display del cliente que el ticket está listo (y poner sus puntos en el ticket impreso)
    {
      const cli = customerId ? customers.find((c) => c.id === customerId) : undefined;
-     const junta = !!cli && cli.customer_type !== "mayoreo" && Number(cli.discount_percent || 0) <= 0 && !(saveDiscount > 0);
+     const conDesc = !!cli && (cli.customer_type === "mayoreo" || Number(cli.discount_percent || 0) > 0 || saveDiscount > 0);
+     const junta = !!cli && !conDesc;
      const noDan = new Set(products.filter((p) => (p as { is_excluded_from_points?: boolean }).is_excluded_from_points).map((p) => p.name));
-     const puntos = junta ? Math.floor(savedItems.reduce((acc, i) => acc + (noDan.has(i.product) ? 0 : itemSubtotal(i)), 0) / 100) : undefined;
+     const basePuntos = savedItems.reduce((acc, i) => acc + (noDan.has(i.product) ? 0 : itemSubtotal(i)), 0);
+     const puntosDe = (porCada: number) => Math.floor(basePuntos / porCada) * puntosPorBloque({ conDescuento: porCada === 200, aDomicilio: esEntregaADomicilio(pulledInfo?.entrega), conSaldo: false });
+     const puntos = junta ? puntosDe(100) : undefined;
+     smartPrintTicket({ ...ticketForPrint, puntos: cli ? saldoPuntosCliente : undefined, puntosCompra: cli ? puntosDe(conDesc ? 200 : 100) : undefined });
      sendCfd("mostrador", {
        type: "ticket_listo", total: ticketTotal, folio,
        customerName: cli ? cli.name.trim().split(/\s+/)[0] : customerName,

@@ -34,6 +34,19 @@ import { sendCfd, type CfdItemLine } from "@/lib/cfd-channel";
 import { coincideEnAlguno } from "@/lib/search";
 
 type TabMode = "ticket" | "manual" | "historial";
+
+/** Puntos que tiene el cliente en este momento, para imprimirlos en su ticket. Nunca detiene la impresión. */
+async function saldoPuntosDe(customerId?: string | null, nombre?: string | null): Promise<number | null> {
+  if (!customerId || nombre === "MOSTRADOR") return null;
+  try {
+    const { data, error } = await getSupabaseClient().rpc("puntos_de_cliente", { p_customer_id: customerId });
+    const r = Array.isArray(data) ? data[0] : data;
+    if (error || !r) return null;
+    return Number(r.saldo || 0);
+  } catch {
+    return null;
+  }
+}
 type PaymentMethod = "efectivo" | "tarjeta" | "transferencia" | "credito" | "repartidor" | "saldo";
 // Pagar con saldo a favor da puntos dobles (saldo_config.puntos_por_100_con_saldo)
 const PUNTOS_POR_100_CON_SALDO = 2;
@@ -2633,7 +2646,7 @@ if (cashError) {
     };
     // La Caja 2 no tiene impresora ni cajón: su ticket se manda por WhatsApp desde el historial.
     if (getCaja() !== 2) {
-      smartPrintTicket(ticketForPrint);
+      saldoPuntosDe(customerId, cleanCustomerName).then((p) => smartPrintTicket({ ...ticketForPrint, puntos: p }));
       openCashDrawer().catch(() => {});
     }
   } catch (printErr) {
@@ -4237,7 +4250,7 @@ if (cashError) {
                                   cashReceived: pagoInfo?.recibido,
                                   change: pagoInfo?.cambio,
                                 };
-                                smartPrintTicket(ticketForPrint);
+                                saldoPuntosDe(selectedTicket.customer_id, selectedTicket.customer_name).then((p) => smartPrintTicket({ ...ticketForPrint, puntos: p }));
                                 openCashDrawer().catch(() => {});
                               }}
                               style={successButtonStyle}
@@ -5011,7 +5024,7 @@ if (cashError) {
                             qrData: historialTicket.id,
                             type: "cobro",
                           };
-                          smartPrintTicket(ticketForPrint);
+                          saldoPuntosDe(historialTicket.customer_id, historialTicket.customer_name).then((p) => smartPrintTicket({ ...ticketForPrint, puntos: p }));
                         }}
                         style={successButtonStyle}
                       >
