@@ -14,7 +14,7 @@ import { enviarPorWhatsApp, textoTicket, textoPagare } from "@/lib/whatsappEnvio
 import { getCaja } from "@/lib/caja";
 import SelectorCaja from "@/components/SelectorCaja";
 import { puntosPorBloque, esEntregaADomicilio } from "@/lib/puntos";
-import { RecargaSaldoModal, PagoSaldoModal } from "@/components/SaldoCaja";
+import { RecargaSaldoModal, PagoSaldoModal, CanjePuntosModal } from "@/components/SaldoCaja";
 
 // Regalos por puntos (1 punto = $1): los únicos productos por los que se cambian puntos.
 // `producto` es el nombre exacto en el catálogo; el carnicero lo agrega al ticket.
@@ -314,6 +314,8 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
   const [pagoSaldoManual, setPagoSaldoManual] = useState<{ orderId: string; monto: number } | null>(null);
   // Regalo que se está canjeando con puntos (los puntos solo se cambian por estos productos)
   const [regaloElegido, setRegaloElegido] = useState<string | null>(null);
+  // Regalo elegido que todavía espera el NIP del cliente o la clave del administrador
+  const [canjePorAutorizar, setCanjePorAutorizar] = useState<{ id: string; etiqueta: string; puntos: number } | null>(null);
 
   // Descuento
   const [discountMode, setDiscountMode] = useState<"none" | "percent" | "amount">("none");
@@ -424,6 +426,7 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
   useEffect(() => {
     let vivo = true;
     setPuntosACanjear(0);
+    setCanjePorAutorizar(null);
     const cid = selectedTicket?.customer_id;
 
     if (!cid || selectedTicket?.customer_name === "MOSTRADOR") {
@@ -885,6 +888,7 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
     setDiscountMode("none");
     setDiscountValue("");
     setPuntosACanjear(0);
+    setCanjePorAutorizar(null);
     setCashReceived("");
     setMixedEfectivo("");
     setMixedTarjeta("");
@@ -3674,8 +3678,7 @@ if (cashError) {
                                       alert("Este ticket ya tiene descuento. No se puede combinar con el canje de puntos.");
                                       return;
                                     }
-                                    setRegaloElegido(r.id);
-                                    setPuntosACanjear(r.puntos);
+                                    setCanjePorAutorizar({ id: r.id, etiqueta: r.etiqueta, puntos: r.puntos });
                                   }}
                                   style={{
                                     display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8,
@@ -5091,6 +5094,17 @@ if (cashError) {
         ) : null}
 
         {showRecargaSaldo && <RecargaSaldoModal clientes={customers} onClose={() => setShowRecargaSaldo(false)} />}
+        {canjePorAutorizar && selectedTicket?.customer_id && (
+          <CanjePuntosModal
+            customerId={selectedTicket.customer_id}
+            customerName={selectedTicket.customer_name || "Cliente"}
+            orderId={selectedTicket.id}
+            puntos={canjePorAutorizar.puntos}
+            regalo={canjePorAutorizar.etiqueta}
+            onAutorizado={() => { setRegaloElegido(canjePorAutorizar.id); setPuntosACanjear(canjePorAutorizar.puntos); setCanjePorAutorizar(null); }}
+            onClose={() => setCanjePorAutorizar(null)}
+          />
+        )}
         {showPagoSaldo && selectedTicket && (
           <PagoSaldoModal
             clientes={customers}

@@ -41,6 +41,122 @@ const caja: React.CSSProperties = { background: "#fff", borderRadius: 20, paddin
 const input: React.CSSProperties = { width: "100%", padding: "14px 14px", borderRadius: 12, border: `1px solid ${C.line}`, fontSize: 17, boxSizing: "border-box" };
 const btn = (fondo: string, color = "#fff"): React.CSSProperties => ({ padding: "14px 16px", borderRadius: 12, border: fondo === "#fff" ? `1px solid ${C.line}` : "none", background: fondo, color, fontWeight: 800, fontSize: 16, cursor: "pointer" });
 
+/** Segundo camino para autorizar: la clave del administrador (cuando el cliente no tiene cuenta o NIP). */
+function ClaveAdmin({ tipo, solicitudId, texto }: { tipo: "saldo" | "canje"; solicitudId: string; texto: string }) {
+  const [abierto, setAbierto] = useState(false);
+  const [clave, setClave] = useState("");
+  const [error, setError] = useState("");
+  const [enviando, setEnviando] = useState(false);
+  async function autorizar() {
+    if (enviando) return;
+    setError("");
+    if (!/^\d{4}$/.test(clave)) { setError("Escribe la clave de administrador (4 números)."); return; }
+    setEnviando(true);
+    const r = await api({ accion: "autorizar_admin", tipo, solicitud_id: solicitudId, clave });
+    setEnviando(false);
+    setClave("");
+    // Si quedó autorizada, la ventana lo detecta sola en unos segundos
+    if (!r.ok) setError(String(r.data.error || "No se pudo autorizar."));
+  }
+  if (!abierto) return <button onClick={() => setAbierto(true)} style={btn("#fff", C.text)}>🔑 Autorizar con clave de administrador</button>;
+  return (
+    <div style={{ border: `1px solid ${C.line}`, borderRadius: 14, padding: 12, display: "grid", gap: 8 }}>
+      <div style={{ fontSize: 14, fontWeight: 700, color: C.muted }}>{texto}</div>
+      <input type="password" inputMode="numeric" maxLength={4} value={clave} autoFocus placeholder="Clave de administrador" onChange={(e) => setClave(e.target.value.replace(/\D/g, "").slice(0, 4))} onKeyDown={(e) => e.key === "Enter" && autorizar()} style={{ ...input, textAlign: "center", letterSpacing: 6 }} />
+      {error && <div style={{ color: C.danger, fontWeight: 700, fontSize: 14 }}>{error}</div>}
+      <button onClick={autorizar} disabled={enviando} style={btn(C.primary)}>{enviando ? "Revisando…" : "Autorizar"}</button>
+    </div>
+  );
+}
+
+/**
+ * Canje de puntos: antes de aplicar el regalo, lo autoriza el cliente en su celular con su NIP
+ * o el administrador con su clave. Así nadie puede usar los puntos de otro cliente.
+ */
+export function CanjePuntosModal({
+  customerId, customerName, orderId, puntos, regalo, onAutorizado, onClose,
+}: {
+  customerId: string;
+  customerName: string;
+  orderId: string;
+  puntos: number;
+  regalo: string;
+  onAutorizado: () => void;
+  onClose: () => void;
+}) {
+  const [solicitud, setSolicitud] = useState<string | null>(null);
+  const [info, setInfo] = useState<{ tiene_cuenta: boolean; tiene_pin: boolean } | null>(null);
+  const [error, setError] = useState("");
+  const vivo = useRef(true);
+  const solicitudRef = useRef<string | null>(null);
+  const resuelto = useRef(false);
+
+  useEffect(() => {
+    vivo.current = true;
+    (async () => {
+      const r = await api({ accion: "canje_solicitar", customer_id: customerId, order_id: orderId, puntos, regalo, caja: getCaja() });
+      if (!vivo.current) return;
+      if (!r.ok) { setError(String(r.data.error || "No se pudo pedir la autorización.")); return; }
+      solicitudRef.current = String(r.data.solicitud_id);
+      setSolicitud(solicitudRef.current);
+      setInfo({ tiene_cuenta: Boolean(r.data.tiene_cuenta), tiene_pin: Boolean(r.data.tiene_pin) });
+    })();
+    return () => {
+      vivo.current = false;
+      if (solicitudRef.current && !resuelto.current) api({ accion: "canje_cancelar", solicitud_id: solicitudRef.current });
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!solicitud) return;
+    const t = setInterval(async () => {
+      const r = await api({ accion: "canje_estado", solicitud_id: solicitud });
+      if (!vivo.current || !r.ok) return;
+      const estado = String(r.data.estado);
+      if (estado === "pendiente") return;
+      clearInterval(t);
+      resuelto.current = true;
+      if (estado === "autorizada") { onAutorizado(); return; }
+      setSolicitud(null);
+      setError(estado === "rechazada" ? "El cliente no autorizó el canje." : "Se acabó el tiempo y nadie autorizó el canje. Vuelve a elegir el regalo.");
+    }, 2000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [solicitud]);
+
+  return (
+    <div style={overlay}>
+      <div style={caja}>
+        <div style={{ fontSize: 22, fontWeight: 900 }}>🎁 Canjear {puntos.toLocaleString("es-MX")} puntos</div>
+        <div style={{ fontWeight: 800, fontSize: 17 }}>{regalo} · {customerName}</div>
+        {solicitud && info && (
+          <>
+            <div style={{ background: "#fff4d6", borderRadius: 14, padding: 16, textAlign: "center" }}>
+              <div style={{ fontSize: 34 }}>📱</div>
+              {info.tiene_cuenta ? (
+                <>
+                  <div style={{ fontWeight: 800, fontSize: 17 }}>Pídele al cliente que abra “Mi cuenta” en su celular</div>
+                  <div style={{ color: C.muted, marginTop: 4 }}>Le aparece el canje para autorizarlo con su NIP{info.tiene_pin ? "" : " (lo crea ahí mismo)"}. Tiene 3 minutos.</div>
+                </>
+              ) : (
+                <>
+                  <div style={{ fontWeight: 800, fontSize: 17 }}>Este cliente todavía no tiene cuenta en la tienda</div>
+                  <div style={{ color: C.muted, marginTop: 4 }}>Invítalo a registrarse en sergioscarniceria.com/pedir para autorizar con su NIP, o que lo autorice el administrador.</div>
+                </>
+              )}
+            </div>
+            <ClaveAdmin tipo="canje" solicitudId={solicitud} texto="El administrador autoriza este canje con su clave." />
+          </>
+        )}
+        {!solicitud && !error && <div style={{ textAlign: "center", fontWeight: 700, padding: 12, color: C.muted }}>Pidiendo autorización…</div>}
+        {error && <div style={{ color: C.danger, fontWeight: 800 }}>{error}</div>}
+        <button onClick={onClose} style={btn("#fff", C.text)}>{error ? "Cerrar" : "Cancelar canje"}</button>
+      </div>
+    </div>
+  );
+}
+
 /** Paso común: identificar al cliente con su tarjeta (lector) o por nombre */
 function ElegirCliente({ clientes, sugerido, onElegir }: { clientes: ClienteMin[]; sugerido?: ClienteMin | null; onElegir: (c: ClienteMin) => void }) {
   const [texto, setTexto] = useState("");
@@ -273,7 +389,7 @@ export function PagoSaldoModal({
               <div style={{ fontSize: 32, fontWeight: 900, color: alcanza ? "#1f5c3b" : C.danger }}>{pesos(info.saldo)}</div>
               {!alcanza && <div style={{ fontSize: 14, fontWeight: 700, color: C.danger }}>No le alcanza para este ticket. Puede recargar o pagar de otra forma.</div>}
             </div>
-            {alcanza && !info.tiene_pin && <div style={{ fontSize: 14, color: "#8a5a00", fontWeight: 700 }}>Este cliente aún no tiene PIN de pagos. Se lo va a pedir crear en su celular (Mi cuenta) antes de autorizar.</div>}
+            {alcanza && !info.tiene_pin && <div style={{ fontSize: 14, color: "#8a5a00", fontWeight: 700 }}>Este cliente aún no tiene PIN de pagos. Lo puede crear en su celular (Mi cuenta) al autorizar, o autoriza el administrador con su clave.</div>}
             {error && <div style={{ color: C.danger, fontWeight: 700, fontSize: 14 }}>{error}</div>}
             {alcanza && <button onClick={pedir} style={btn(C.green)}>Pedir autorización al cliente</button>}
             <button onClick={onClose} style={btn("#fff", C.text)}>Cancelar</button>
@@ -286,6 +402,7 @@ export function PagoSaldoModal({
               <div style={{ fontWeight: 800, fontSize: 17 }}>Pídele al cliente que abra “Mi cuenta” en su celular</div>
               <div style={{ color: C.muted, marginTop: 4 }}>Le aparece el cobro de {pesos(monto)} para autorizarlo con su PIN. Tiene 3 minutos.</div>
             </div>
+            {solicitud && <ClaveAdmin tipo="saldo" solicitudId={solicitud} texto="Si el cliente no tiene cuenta o NIP, el administrador autoriza este cobro con su clave." />}
             <button onClick={onClose} style={btn("#fff", C.text)}>Cancelar cobro con saldo</button>
           </>
         )}

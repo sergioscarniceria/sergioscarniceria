@@ -2096,7 +2096,7 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customerId]);
   // Cobro con saldo que Caja está pidiendo autorizar en este momento
-  const [cobro, setCobro] = useState<{ id: string; monto: number; caja: number } | null>(null);
+  const [cobro, setCobro] = useState<{ id: string; monto: number; caja: number; canje?: { puntos: number; regalo: string } } | null>(null);
   const [pinCobro, setPinCobro] = useState("");
   const [pinCobro2, setPinCobro2] = useState("");
   const [msgCobro, setMsgCobro] = useState<{ ok: boolean; t: string } | null>(null);
@@ -2110,8 +2110,9 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
         if (typeof document !== "undefined" && document.hidden) return;
         const x = await llamarSaldo({ solo_pendiente: true });
         if (!vivo || !x?.ok) return;
-        const p = x.r?.pendiente || null;
-        setCobro((actual) => (p ? (actual?.id === p.id ? actual : { id: p.id, monto: Number(p.monto), caja: Number(p.caja) }) : (actual && !autorizandoRef.current ? null : actual)));
+        const cj = x.r?.canje || null;
+        const p = x.r?.pendiente || (cj ? { id: cj.id, monto: 0, caja: cj.caja, canje: { puntos: Number(cj.puntos), regalo: String(cj.regalo || "") } } : null);
+        setCobro((actual) => (p ? (actual?.id === p.id ? actual : { id: p.id, monto: Number(p.monto), caja: Number(p.caja), canje: p.canje }) : (actual && !autorizandoRef.current ? null : actual)));
       } catch { /* se reintenta */ }
     };
     revisar();
@@ -2137,10 +2138,10 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
         if (!c?.ok) { setMsgCobro({ ok: false, t: c?.r?.error || "No se pudo guardar tu PIN." }); return; }
         setSaldo((s0) => (s0 ? { ...s0, tiene_pin: true } : s0));
       }
-      const x = await llamarSaldo({ accion: "autorizar", solicitud_id: cobro.id, pin: pinCobro });
+      const x = await llamarSaldo({ accion: "autorizar", solicitud_id: cobro.id, pin: pinCobro, tipo: cobro.canje ? "canje" : "saldo" });
       if (!x) { setMsgCobro({ ok: false, t: "Tu sesión expiró. Vuelve a entrar." }); return; }
       if (!x.ok) { setMsgCobro({ ok: false, t: x.r?.error || "No se pudo autorizar." }); setPinCobro(""); return; }
-      setMsgCobro({ ok: true, t: "✅ Pago autorizado. ¡Gracias por tu compra!" });
+      setMsgCobro({ ok: true, t: cobro.canje ? "✅ Canje autorizado. ¡Disfruta tu regalo!" : "✅ Pago autorizado. ¡Gracias por tu compra!" });
       setPinCobro(""); setPinCobro2("");
       await refrescarSaldo();
       setTimeout(() => { setCobro(null); setMsgCobro(null); }, 3500);
@@ -2153,7 +2154,7 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
   }
   async function rechazarCobro() {
     if (!cobro) return;
-    try { await llamarSaldo({ accion: "rechazar", solicitud_id: cobro.id }); } catch { /* caduca solo */ }
+    try { await llamarSaldo({ accion: "rechazar", solicitud_id: cobro.id, tipo: cobro.canje ? "canje" : "saldo" }); } catch { /* caduca solo */ }
     setCobro(null); setMsgCobro(null); setPinCobro(""); setPinCobro2("");
   }
 
@@ -2452,9 +2453,19 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
         <div style={{ position: "fixed", inset: 0, zIndex: 300, background: "rgba(0,0,0,0.6)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
           <div style={{ background: "#fff", borderRadius: 20, padding: 22, width: "100%", maxWidth: 400, display: "flex", flexDirection: "column", gap: 12, textAlign: "center" }}>
             <div style={{ fontSize: 15, fontWeight: 700, color: C.muted }}>Sergio&apos;s Carnicería · Caja {cobro.caja}</div>
-            <div style={{ fontSize: 18, fontWeight: 800 }}>¿Autorizas este pago con tu saldo?</div>
-            <div style={{ fontSize: 44, fontWeight: 900, color: C.primary, lineHeight: 1 }}>{dinero(Math.round(cobro.monto * 100) / 100)}</div>
-            <div style={{ fontSize: 14, color: C.muted }}>Tu saldo: {dinero(Math.round(saldo.saldo * 100) / 100)}</div>
+            {cobro.canje ? (
+              <>
+                <div style={{ fontSize: 18, fontWeight: 800 }}>¿Autorizas cambiar tus puntos por este regalo?</div>
+                <div style={{ fontSize: 22, fontWeight: 900, color: C.primary, lineHeight: 1.2 }}>🎁 {cobro.canje.regalo || "Regalo"}</div>
+                <div style={{ fontSize: 30, fontWeight: 900, color: C.primary, lineHeight: 1 }}>{cobro.canje.puntos.toLocaleString("es-MX")} puntos</div>
+              </>
+            ) : (
+              <>
+                <div style={{ fontSize: 18, fontWeight: 800 }}>¿Autorizas este pago con tu saldo?</div>
+                <div style={{ fontSize: 44, fontWeight: 900, color: C.primary, lineHeight: 1 }}>{dinero(Math.round(cobro.monto * 100) / 100)}</div>
+                <div style={{ fontSize: 14, color: C.muted }}>Tu saldo: {dinero(Math.round(saldo.saldo * 100) / 100)}</div>
+              </>
+            )}
             {msgCobro?.ok ? (
               <div style={{ fontSize: 17, fontWeight: 800, color: "#1f5c3b" }}>{msgCobro.t}</div>
             ) : (
@@ -2464,7 +2475,7 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
                   <input type="password" inputMode="numeric" maxLength={4} value={pinCobro2} onChange={(e) => setPinCobro2(e.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="Repite tu PIN" style={{ ...inputStyle, textAlign: "center", fontSize: 26, letterSpacing: 8 }} />
                 )}
                 {msgCobro && <div style={{ fontSize: 14, fontWeight: 700, color: "#b3261e" }}>{msgCobro.t}</div>}
-                <button onClick={autorizarCobro} disabled={autorizando} style={{ minHeight: 54, borderRadius: 14, border: "none", background: "#1f7a4d", color: "#fff", fontWeight: 900, fontSize: 18, cursor: "pointer" }}>{autorizando ? "Autorizando…" : "Autorizar pago"}</button>
+                <button onClick={autorizarCobro} disabled={autorizando} style={{ minHeight: 54, borderRadius: 14, border: "none", background: "#1f7a4d", color: "#fff", fontWeight: 900, fontSize: 18, cursor: "pointer" }}>{autorizando ? "Autorizando…" : cobro.canje ? "Autorizar canje" : "Autorizar pago"}</button>
                 <button onClick={rechazarCobro} disabled={autorizando} style={{ minHeight: 46, borderRadius: 14, border: `1px solid ${C.line}`, background: "#fff", fontWeight: 700, cursor: "pointer" }}>No autorizo</button>
               </>
             )}

@@ -93,6 +93,11 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: true });
     }
 
+    if (body?.accion === "rechazar" && body?.tipo === "canje") {
+      await sb.from("canje_solicitudes").update({ estado: "rechazada", resuelta_at: new Date().toISOString() })
+        .eq("id", String(body?.solicitud_id || "")).eq("customer_id", customerId).eq("estado", "pendiente");
+      return NextResponse.json({ success: true, estado: "rechazada" });
+    }
     if (body?.accion === "rechazar") {
       await sb.from("saldo_solicitudes").update({ estado: "rechazada", resuelta_at: new Date().toISOString() })
         .eq("id", String(body?.solicitud_id || "")).eq("customer_id", customerId).eq("estado", "pendiente");
@@ -121,6 +126,13 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: intentos >= 5 ? "Demasiados intentos. Espera 15 minutos." : `PIN incorrecto. Te quedan ${5 - intentos} intentos.` }, { status: 401 });
       }
       await sb.from("saldo_pines").update({ intentos: 0, bloqueado_hasta: null }).eq("customer_id", customerId);
+      if (body?.tipo === "canje") {
+        const { data: hecho } = await sb.from("canje_solicitudes")
+          .update({ estado: "autorizada", resuelta_at: new Date().toISOString(), autorizo: "cliente" })
+          .eq("id", solicitudId).eq("customer_id", customerId).eq("estado", "pendiente").gt("expires_at", new Date().toISOString()).select("id");
+        if (!hecho || hecho.length === 0) return NextResponse.json({ error: "Esta solicitud ya no está vigente. Pide en caja que la manden otra vez." }, { status: 400 });
+        return NextResponse.json({ success: true, estado: "autorizada" });
+      }
       const { data, error } = await sb.rpc("saldo_autorizar", { p_solicitud: solicitudId, p_customer_id: customerId });
       if (error) return NextResponse.json({ error: /insuficiente/i.test(error.message) ? "No te alcanza el saldo para este cobro." : "No se pudo autorizar. Pide en caja que lo intenten de nuevo." }, { status: 400 });
       const r = Array.isArray(data) ? data[0] : data;
@@ -133,8 +145,14 @@ export async function POST(request: Request) {
       .eq("customer_id", customerId).eq("estado", "pendiente").gt("expires_at", new Date().toISOString())
       .order("created_at", { ascending: false }).limit(1).maybeSingle();
 
+    // Canje de puntos que Caja está pidiendo autorizar
+    const { data: canje } = await sb.from("canje_solicitudes").select("id, puntos, regalo, caja")
+      .eq("customer_id", customerId).eq("estado", "pendiente").gt("expires_at", new Date().toISOString())
+      .order("created_at", { ascending: false }).limit(1).maybeSingle();
+    const canjePend = canje ? { id: canje.id, puntos: Number(canje.puntos), regalo: String(canje.regalo || ""), caja: canje.caja } : null;
+
     if (body?.solo_pendiente) {
-      return NextResponse.json({ success: true, visible: true, pendiente: pend ? { id: pend.id, monto: Number(pend.monto), caja: pend.caja } : null });
+      return NextResponse.json({ success: true, visible: true, pendiente: pend ? { id: pend.id, monto: Number(pend.monto), caja: pend.caja } : null, canje: canjePend });
     }
 
     const [{ data: cfgT }, { data: recs }] = await Promise.all([
@@ -157,6 +175,7 @@ export async function POST(request: Request) {
       movimientos: lista.slice(0, 30),
       tiene_pin: Boolean(pinRow),
       pendiente: pend ? { id: pend.id, monto: Number(pend.monto), caja: pend.caja } : null,
+      canje: canjePend,
       datos_transferencia: String(cfgT?.datos_transferencia || ""),
       tarjeta_en_linea: Boolean(process.env.MP_ACCESS_TOKEN),
       bono_pct_tarjeta: cfgT?.bono_en_tarjeta_linea ? Number(cfgT?.bono_pct_tarjeta_linea || 0) : 0,
