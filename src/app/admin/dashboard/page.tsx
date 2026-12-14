@@ -348,7 +348,7 @@ export default function AdminDashboardPage() {
     // Deuda a proveedores (lo que yo debo)
     const [suppRes, purchRes, suppExpRes, suppPayRes] = await Promise.all([
       supabase.from("suppliers").select("id, name"),
-      supabase.from("livestock_purchases").select("supplier_id, total_cost, total_live"),
+      supabase.from("livestock_purchases").select("supplier_id, total_cost, total_live, supplier_charge"),
       supabase.from("supplier_expenses").select("supplier_id, amount"),
       supabase.from("supplier_payments").select("supplier_id, amount"),
     ]);
@@ -356,7 +356,7 @@ export default function AdminDashboardPage() {
     const suppMap: Record<string, { name: string; cargos: number; pagos: number }> = {};
     for (const s of suppList) suppMap[s.id] = { name: s.name, cargos: 0, pagos: 0 };
     for (const p of (purchRes.data || []) as any[]) {
-      if (suppMap[p.supplier_id]) suppMap[p.supplier_id].cargos += Number(p.total_cost || p.total_live || 0);
+      if (suppMap[p.supplier_id]) suppMap[p.supplier_id].cargos += Number((p as { supplier_charge?: number | null }).supplier_charge ?? (p.total_cost || p.total_live || 0));
     }
     for (const e of (suppExpRes.data || []) as any[]) {
       if (suppMap[e.supplier_id]) suppMap[e.supplier_id].cargos += Number(e.amount || 0);

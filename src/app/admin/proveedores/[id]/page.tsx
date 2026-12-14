@@ -12,6 +12,8 @@ type Purchase = {
   total_live: number | null; canal_weight_kg: number | null; slaughter_cost: number;
   freight_cost: number; total_cost: number | null; yield_pct: number | null;
   cost_per_kg_canal: number | null; notes?: string | null; created_at: string;
+  // Lo que se le debe al proveedor (sin flete y matanza cuando los pagó la carnicería)
+  fees_paid_by_owner?: boolean | null; supplier_charge?: number | null;
 };
 type Expense = {
   id: string; folio: string; date: string; concept: string; amount: number;
@@ -140,7 +142,7 @@ export default function ProveedorDetallePage() {
   }
 
   const totalCargos = useMemo(() => {
-    const pc = purchases.reduce((acc, p) => acc + Number(p.total_cost || p.total_live || 0), 0);
+    const pc = purchases.reduce((acc, p) => acc + Number(p.supplier_charge ?? (p.total_cost || p.total_live || 0)), 0);
     const ec = expenses.reduce((acc, e) => acc + Number(e.amount || 0), 0);
     return pc + ec;
   }, [purchases, expenses]);
@@ -159,7 +161,7 @@ export default function ProveedorDetallePage() {
       items.push({
         date: p.date, type: "compra", folio: p.folio,
         label: `Compra ${p.animal_type} (${p.animal_count} animal${p.animal_count > 1 ? "es" : ""})`,
-        amount: Number(p.total_cost || p.total_live || 0),
+        amount: Number(p.supplier_charge ?? (p.total_cost || p.total_live || 0)),
         detail: p.status === "completo" && p.yield_pct
           ? `Rend: ${Number(p.yield_pct).toFixed(1)}%${p.cost_per_kg_canal ? ` · $${Number(p.cost_per_kg_canal).toFixed(2)}/kg canal` : ""}`
           : undefined,
@@ -431,6 +433,11 @@ export default function ProveedorDetallePage() {
                 {p.total_cost && (
                   <div style={{ textAlign: "right", marginTop: 6, fontSize: 17, fontWeight: 800, color: COLORS.primary }}>
                     Total: ${money(p.total_cost)}
+                    {p.fees_paid_by_owner && Number(p.slaughter_cost || 0) + Number(p.freight_cost || 0) > 0 && (
+                      <div style={{ fontSize: 12.5, fontWeight: 600, color: COLORS.muted }}>
+                        Flete y matanza los pagaste tú · al proveedor se le deben ${money(Number(p.supplier_charge ?? 0))}
+                      </div>
+                    )}
                   </div>
                 )}
 

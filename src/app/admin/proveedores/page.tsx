@@ -13,7 +13,7 @@ type Supplier = {
   notes?: string | null;
 };
 
-type Purchase = { supplier_id: string; total_cost: number | null; total_live: number | null };
+type Purchase = { supplier_id: string; total_cost: number | null; total_live: number | null; supplier_charge?: number | null };
 type Expense = { supplier_id: string; amount: number };
 type Payment = { supplier_id: string; amount: number };
 
@@ -61,7 +61,7 @@ export default function ProveedoresPage() {
     try {
       const [s, p, e, pay] = await Promise.all([
         supabase.from("suppliers").select("*").order("name").limit(500),
-        supabase.from("livestock_purchases").select("supplier_id, total_cost, total_live").limit(500),
+        supabase.from("livestock_purchases").select("supplier_id, total_cost, total_live, supplier_charge").limit(5000),
         supabase.from("supplier_expenses").select("supplier_id, amount").limit(500),
         supabase.from("supplier_payments").select("supplier_id, amount").limit(500),
       ]);
@@ -86,7 +86,7 @@ const balances = useMemo(() => {
       map[s.id] = { cargos: 0, pagos: 0 };
     }
     for (const p of purchases) {
-      if (map[p.supplier_id]) map[p.supplier_id].cargos += Number(p.total_cost || p.total_live || 0);
+      if (map[p.supplier_id]) map[p.supplier_id].cargos += Number(p.supplier_charge ?? (p.total_cost || p.total_live || 0));
     }
     for (const e of expenses) {
       if (map[e.supplier_id]) map[e.supplier_id].cargos += Number(e.amount || 0);

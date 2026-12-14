@@ -41,6 +41,8 @@ export default function CompraAnimalPage() {
   const [canalWeight, setCanalWeight] = useState("");
   const [slaughterCost, setSlaughterCost] = useState("");
   const [freightCost, setFreightCost] = useState("");
+  // Prendido: flete y matanza los pagó el proveedor (se le deben). Apagado: los pagó la carnicería (solo cuentan para el costo).
+  const [feesBySupplier, setFeesBySupplier] = useState(true);
   const [notes, setNotes] = useState("");
 
   useEffect(() => {
@@ -68,6 +70,7 @@ export default function CompraAnimalPage() {
         setCanalWeight(p.canal_weight_kg ? String(p.canal_weight_kg) : "");
         setSlaughterCost(p.slaughter_cost ? String(p.slaughter_cost) : "");
         setFreightCost(p.freight_cost ? String(p.freight_cost) : "");
+        setFeesBySupplier(!p.fees_paid_by_owner);
         setNotes(p.notes || "");
       }
     }
@@ -83,6 +86,8 @@ export default function CompraAnimalPage() {
 
   const totalLive = lw * ppk;
   const totalCost = totalLive + sc + fc;
+  // Lo que se le queda debiendo al proveedor por esta compra
+  const debeProveedor = feesBySupplier ? totalCost : totalLive;
   const yieldPct = lw > 0 && cw > 0 ? (cw / lw) * 100 : null;
   const costPerKgCanal = cw > 0 && totalCost > 0 ? totalCost / cw : null;
 
@@ -127,6 +132,7 @@ export default function CompraAnimalPage() {
       canal_weight_kg: cw > 0 ? cw : null,
       slaughter_cost: sc,
       freight_cost: fc,
+      fees_paid_by_owner: !feesBySupplier,
       total_cost: totalCost > 0 ? totalCost : null,
       yield_pct: yieldPct,
       cost_per_kg_canal: costPerKgCanal,
@@ -197,8 +203,9 @@ export default function CompraAnimalPage() {
           display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12,
         }}>
           <div>
-            <div style={{ fontSize: 11, opacity: 0.85, textTransform: "uppercase", letterSpacing: 0.5 }}>Total a pagar (vivo)</div>
-            <div style={{ fontSize: 28, fontWeight: 900, lineHeight: 1.1 }}>${money(totalCost)}</div>
+            <div style={{ fontSize: 11, opacity: 0.85, textTransform: "uppercase", letterSpacing: 0.5 }}>Se le debe al proveedor</div>
+            <div style={{ fontSize: 28, fontWeight: 900, lineHeight: 1.1 }}>${money(debeProveedor)}</div>
+            {!feesBySupplier && sc + fc > 0 && <div style={{ fontSize: 11, opacity: 0.9, marginTop: 2 }}>Costo total con flete y matanza: ${money(totalCost)}</div>}
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "auto auto", gap: "4px 14px", fontSize: 12 }}>
             <span style={{ opacity: 0.85 }}>Animal:</span><span style={{ fontWeight: 700 }}>${money(totalLive)}</span>
@@ -282,6 +289,29 @@ export default function CompraAnimalPage() {
                 <input type="number" step="0.01" placeholder="$0.00" value={freightCost} onChange={(e) => setFreightCost(e.target.value)} style={inputStyle} />
               </div>
             </div>
+
+            <button
+              type="button"
+              onClick={() => setFeesBySupplier(!feesBySupplier)}
+              style={{
+                width: "100%", display: "flex", alignItems: "center", gap: 12, textAlign: "left", cursor: "pointer",
+                padding: "12px 14px", borderRadius: 12, marginBottom: 12, fontFamily: "inherit",
+                border: `1.5px solid ${feesBySupplier ? "rgba(123,34,24,0.35)" : "rgba(31,122,77,0.4)"}`,
+                background: feesBySupplier ? "rgba(123,34,24,0.05)" : "rgba(31,122,77,0.07)",
+              }}
+            >
+              <span style={{ flex: "0 0 46px", height: 26, borderRadius: 999, background: feesBySupplier ? "#7b2218" : "#b9c2bd", position: "relative", transition: "background 0.15s" }}>
+                <span style={{ position: "absolute", top: 3, left: feesBySupplier ? 23 : 3, width: 20, height: 20, borderRadius: "50%", background: "white", transition: "left 0.15s" }} />
+              </span>
+              <span>
+                <span style={{ display: "block", fontWeight: 800, fontSize: 14, color: COLORS.text }}>Flete y matanza los pagó el proveedor</span>
+                <span style={{ display: "block", fontSize: 12.5, color: COLORS.muted, marginTop: 2 }}>
+                  {feesBySupplier
+                    ? "Prendido: se suman a lo que le debes al proveedor."
+                    : "Apagado: los pagaste tú. Cuentan para el costo por kilo, pero no se le deben al proveedor."}
+                </span>
+              </span>
+            </button>
           </div>
 
           {/* Cálculos automáticos */}
