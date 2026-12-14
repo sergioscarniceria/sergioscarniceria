@@ -17,11 +17,16 @@ export function promoTriplePuntosActiva(ahora: Date = new Date()): boolean {
   return ahora.getTime() < PROMO_TRIPLE_FIN;
 }
 
-/** Un pedido va a domicilio si trae dirección de entrega y no dice que el cliente lo recoge. */
+/**
+ * Un pedido va a domicilio si trae dirección de entrega y no dice que el cliente pasa por él.
+ * Las chicas lo capturan de muchas formas: "recoge su pedido", "pasa a la carnicería",
+ * "pasa por pedido", "Tzibanza (pasa a sucursal por su pedido)", "lo recojo en la carnicería"…
+ */
+const PASA_POR_EL = /(reco[gj]|pasan?\s+(a|por)\b|pasada\s+a\b|manda\s+repartidor\s+a\s+la\s+carn)/i;
 export function esEntregaADomicilio(direccion?: string | null): boolean {
   const d = String(direccion || "").trim();
   if (!d) return false;
-  return !/recoge/i.test(d);
+  return !PASA_POR_EL.test(d);
 }
 
 /** Cuántos puntos se dan por cada bloque de pesos ($100 normal, $200 con descuento). */

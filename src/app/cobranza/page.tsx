@@ -1402,7 +1402,7 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
         return Math.max(0, finalTotal - montoExcluido);
       })();
 
-      const pointsEarned = Math.floor(baseParaPuntos / pesosPorPunto) * puntosPorBloque({ conDescuento: pesosPorPunto === 200, aDomicilio: esEntregaADomicilio(selectedTicket.delivery_address), conSaldo: method === "saldo", puntosConSaldo: PUNTOS_POR_100_CON_SALDO });
+      const pointsEarned = Math.floor(baseParaPuntos / pesosPorPunto) * puntosPorBloque({ conDescuento: pesosPorPunto === 200, aDomicilio: method === "repartidor" || esEntregaADomicilio(selectedTicket.delivery_address), conSaldo: method === "saldo", puntosConSaldo: PUNTOS_POR_100_CON_SALDO });
       if (pointsEarned > 0) {
         const { data: acct } = await supabase
           .from("loyalty_accounts")
