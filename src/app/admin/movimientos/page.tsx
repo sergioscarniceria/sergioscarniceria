@@ -255,6 +255,8 @@ export default function MovimientosTotalesPage() {
           titulo = m.type === "traspaso_salida" ? "💵 Traspaso enviado a la otra caja" : "💵 Traspaso recibido de la otra caja";
         } else if (m.type === "traspaso_retiro") {
           titulo = "🏦 Retiro de efectivo";
+        } else if (m.type === "traspaso_retiro_anulado") {
+          titulo = "🏦 Retiro de efectivo ANULADO (no cuenta)";
         } else if (m.type === "reconteo") {
           titulo = "Reconteo de caja";
         } else if (m.type === "recarga_saldo") {

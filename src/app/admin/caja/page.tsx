@@ -312,6 +312,7 @@ function typeName(t?: string | null) {
   if (t === "traspaso_salida") return "Traspaso enviado a la otra caja";
   if (t === "traspaso_entrada") return "Traspaso recibido de la otra caja";
   if (t === "traspaso_retiro") return "Retiro de efectivo";
+  if (t === "traspaso_retiro_anulado") return "Retiro de efectivo ANULADO (no cuenta)";
   if (t === "reconteo") return "Reconteo";
   return t || "Movimiento";
 }
@@ -395,6 +396,12 @@ export default function CajaPage() {
   const [retiroPin, setRetiroPin] = useState("");
   const [retiroError, setRetiroError] = useState("");
   const [retiroGuardando, setRetiroGuardando] = useState(false);
+  // Anular un retiro mal capturado (también con clave de administrador)
+  const [retiroPorAnular, setRetiroPorAnular] = useState<Movement | null>(null);
+  const [anularMotivo, setAnularMotivo] = useState("");
+  const [anularPin, setAnularPin] = useState("");
+  const [anularError, setAnularError] = useState("");
+  const [anularGuardando, setAnularGuardando] = useState(false);
   const [showCambiarCaja, setShowCambiarCaja] = useState(false);
   const [cambiarCajaPin, setCambiarCajaPin] = useState("");
   const [cambiarCajaError, setCambiarCajaError] = useState("");
@@ -1524,6 +1531,38 @@ export default function CajaPage() {
     setShowRetiro(false);
     setRetiroMonto(""); setRetiroNota(""); setRetiroPin("");
     alert(`Retiro registrado: $${money(monto)}. En la Caja ${cajaEquipo} deben quedar $${money(queda)}.`);
+    await loadMovements();
+  }
+
+  /** Anula un retiro mal capturado: el efectivo vuelve a contarse en el cajón. Solo antes del corte. */
+  async function anularRetiro() {
+    const m = retiroPorAnular;
+    if (!m || anularGuardando) return;
+    if (!activeMovements.some((x) => x.id === m.id)) { setAnularError("Ese retiro ya entró en un corte guardado y no se puede anular."); return; }
+    if (anularMotivo.trim().length < 3) { setAnularError("Escribe por qué se anula"); return; }
+    setAnularGuardando(true);
+    setAnularError("");
+    if (!(await esClaveAdmin(anularPin))) {
+      setAnularError("Clave de administrador incorrecta");
+      setAnularGuardando(false);
+      return;
+    }
+    // No se marca como "cancelado" para que no aparezca entre los tickets cancelados: cambia de tipo y queda el rastro.
+    const { data, error } = await supabase.from("cash_movements")
+      .update({ type: "traspaso_retiro_anulado", cancel_reason: anularMotivo.trim().slice(0, 200), cancelled_by: quienEsta() || "admin", cancelled_at: new Date().toISOString() })
+      .eq("id", m.id).eq("type", "traspaso_retiro").select("id");
+    setAnularGuardando(false);
+    if (error || !data || data.length === 0) { setAnularError("No se pudo anular" + (error ? ": " + error.message : ". Recarga la página.")); return; }
+    logAudit({
+      action: "retiro_caja",
+      amount: Number(m.amount || 0),
+      entity_type: "cash_movement",
+      user_label: quienEsta() || undefined,
+      details: { descripcion: `ANULADO el retiro de efectivo de $${money(m.amount)} de las ${mxTime(m.created_at)} en Caja ${cajaEquipo}. Motivo: ${anularMotivo.trim()} (avalado con clave de administrador)` },
+    });
+    setRetiroPorAnular(null);
+    setAnularMotivo(""); setAnularPin("");
+    alert(`Retiro de $${money(m.amount)} anulado. Ese efectivo vuelve a contarse en la caja.`);
     await loadMovements();
   }
 
@@ -2696,6 +2735,28 @@ export default function CajaPage() {
           </div>
         )}
 
+        {retiroPorAnular && (
+          <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }} onClick={() => setRetiroPorAnular(null)}>
+            <div onClick={(e) => e.stopPropagation()} style={{ background: "white", borderRadius: 20, padding: 22, width: "100%", maxWidth: 420, display: "grid", gap: 12 }}>
+              <h2 style={{ margin: 0, color: C.text, fontSize: 20 }}>Anular retiro de ${money(retiroPorAnular.amount)}</h2>
+              <div style={{ color: C.muted, fontSize: 13 }}>Registrado a las {mxTime(retiroPorAnular.created_at)}{notaRetiro(retiroPorAnular.cashier_name) ? ` · ${notaRetiro(retiroPorAnular.cashier_name)}` : ""}. Al anularlo, ese efectivo vuelve a contarse en la caja. Queda registrado quién lo anuló y por qué.</div>
+              <div>
+                <div style={fieldLabel}>¿Por qué se anula?</div>
+                <input value={anularMotivo} onChange={(e) => setAnularMotivo(e.target.value)} placeholder="Ej. se capturó mal el monto" style={inputSt} autoFocus />
+              </div>
+              <div>
+                <div style={fieldLabel}>Clave de administrador</div>
+                <input type="password" inputMode="numeric" value={anularPin} onChange={(e) => setAnularPin(e.target.value)} onKeyDown={(e) => e.key === "Enter" && anularRetiro()} placeholder="••••" style={inputSt} />
+              </div>
+              {anularError && <div style={{ color: C.danger, fontWeight: 700, fontSize: 14 }}>{anularError}</div>}
+              <div style={{ display: "flex", gap: 10 }}>
+                <button onClick={() => setRetiroPorAnular(null)} style={{ ...btnSec, flex: 1 }}>No anular</button>
+                <button onClick={anularRetiro} disabled={anularGuardando} style={{ ...btnPri, flex: 1 }}>{anularGuardando ? "Anulando..." : "Anular retiro"}</button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {showRetiro && (
           <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }} onClick={() => setShowRetiro(false)}>
             <div onClick={(e) => e.stopPropagation()} style={{ background: "white", borderRadius: 20, padding: 22, width: "100%", maxWidth: 420, display: "grid", gap: 12 }}>
@@ -3355,7 +3416,12 @@ export default function CajaPage() {
                 {retirosDelDia.map((m) => (
                   <div key={m.id} style={{ display: "flex", justifyContent: "space-between", gap: 10, fontSize: 14 }}>
                     <span>{mxTime(m.created_at)}{notaRetiro(m.cashier_name) ? ` · ${notaRetiro(m.cashier_name)}` : ""}</span>
-                    <b style={{ color: C.danger }}>-${money(m.amount)}</b>
+                    <span style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                      <b style={{ color: C.danger }}>-${money(m.amount)}</b>
+                      {!soloConsulta && activeMovements.some((x) => x.id === m.id) && (
+                        <button onClick={() => { setAnularError(""); setAnularMotivo(""); setAnularPin(""); setRetiroPorAnular(m); }} style={{ ...btnSec, fontSize: 12, padding: "4px 10px" }}>Anular</button>
+                      )}
+                    </span>
                   </div>
                 ))}
                 <div style={{ borderTop: `1px solid ${C.border}`, paddingTop: 6, display: "flex", justifyContent: "space-between", fontWeight: 800 }}>
@@ -3485,7 +3551,12 @@ export default function CajaPage() {
                 {retirosDelDia.map((m) => (
                   <div key={m.id} style={{ display: "flex", justifyContent: "space-between", gap: 10, fontSize: 14 }}>
                     <span>{mxTime(m.created_at)}{notaRetiro(m.cashier_name) ? ` · ${notaRetiro(m.cashier_name)}` : ""}</span>
-                    <b style={{ color: C.danger }}>-${money(m.amount)}</b>
+                    <span style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                      <b style={{ color: C.danger }}>-${money(m.amount)}</b>
+                      {!soloConsulta && activeMovements.some((x) => x.id === m.id) && (
+                        <button onClick={() => { setAnularError(""); setAnularMotivo(""); setAnularPin(""); setRetiroPorAnular(m); }} style={{ ...btnSec, fontSize: 12, padding: "4px 10px" }}>Anular</button>
+                      )}
+                    </span>
                   </div>
                 ))}
                 <div style={{ borderTop: `1px solid ${C.border}`, paddingTop: 6, display: "flex", justifyContent: "space-between", fontWeight: 800 }}>
