@@ -318,10 +318,10 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
   const [canjePorAutorizar, setCanjePorAutorizar] = useState<{ id: string; etiqueta: string; puntos: number } | null>(null);
   // Cuántos puntos quiere descontar la cajera ("" = todos los que se puedan en este ticket)
   const [puntosEscritos, setPuntosEscritos] = useState("");
-  // Productos que no entran en puntos (carne para barbacoa, envío): ni los dan ni se pagan con puntos
+  // Productos que no se pagan con puntos (carne para barbacoa, bistec, molida, envío)
   const [sinPuntos, setSinPuntos] = useState<Set<string>>(new Set());
   useEffect(() => {
-    supabase.from("products").select("name").eq("is_excluded_from_points", true).then(({ data }) => {
+    supabase.from("products").select("name").or("no_se_paga_con_puntos.eq.true,is_excluded_from_points.eq.true").then(({ data }) => {
       setSinPuntos(new Set((data || []).map((p) => String(p.name || "").trim().toLowerCase())));
     });
   }, []);
@@ -3665,7 +3665,7 @@ if (cashError) {
                               {!puntosInfo.activo
                                 ? "El canje está desactivado"
                                 : puntosInfo.puedeCanjear
-                                  ? `Valen $${money(puntosInfo.saldo * puntosInfo.valorPunto)} de descuento en cualquier producto`
+                                  ? `Valen $${money(puntosInfo.saldo * puntosInfo.valorPunto)} de descuento`
                                   : `Le faltan ${(puntosInfo.minimo - puntosInfo.saldo).toLocaleString("es-MX")} pts para llegar al mínimo de ${puntosInfo.minimo.toLocaleString("es-MX")}`}
                             </div>
                           </div>
@@ -3693,7 +3693,7 @@ if (cashError) {
                           const elegidos = Math.max(0, Math.min(maximo, Math.floor(Number(puntosEscritos === "" ? maximo : puntosEscritos) || 0)));
                           return (
                             <div style={{ marginTop: 10, display: "grid", gap: 8 }}>
-                              <div style={{ fontSize: 12.5, fontWeight: 700, color: COLORS.muted }}>Descontar puntos de esta compra (1 punto = $1). Máximo en este ticket: {maximo.toLocaleString("es-MX")}{subtotalSinPuntos() > 0 ? " · La carne para barbacoa no se paga con puntos" : ""}</div>
+                              <div style={{ fontSize: 12.5, fontWeight: 700, color: COLORS.muted }}>Descontar puntos de esta compra (1 punto = $1). Máximo en este ticket: {maximo.toLocaleString("es-MX")}{subtotalSinPuntos() > 0 ? " · Barbacoa, bistec y molida no se pagan con puntos" : ""}</div>
                               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                                 <input
                                   type="number" inputMode="numeric" min={puntosInfo.minimo} max={maximo}

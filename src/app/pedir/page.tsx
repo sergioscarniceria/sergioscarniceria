@@ -2562,7 +2562,7 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
       <div style={tarjeta}>
         <div style={titulo}>Mis puntos son dinero</div>
         <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.5 }}>{promoTriplePuntosActiva() ? `Hasta el ${PROMO_TRIPLE_HASTA}: ${PROMO_TRIPLE_PUNTOS} puntos por cada $100 comprando en la carnicería o recogiendo tu pedido. A domicilio, 1 punto por cada $100.` : "Ganas 1 punto por cada $100 que compras, en la carnicería o en línea."}</div>
-        <div style={{ fontSize: 14, lineHeight: 1.5 }}>Cada punto vale $1 de descuento en cualquier producto. Pídelo al pagar en la carnicería y autoriza con tu NIP.</div>
+        <div style={{ fontSize: 14, lineHeight: 1.5 }}>Cada punto vale $1 de descuento en tu compra (menos barbacoa, bistec y molida). Pídelo al pagar en la carnicería y autoriza con tu NIP.</div>
         
       </div>
       <div style={tarjeta}>
@@ -2833,13 +2833,13 @@ function Regalos({ customerId, buscar, onVolver, onEntrar }: { customerId: strin
       </div>
       <div style={{ background: C.card, borderRadius: 16, border: `1px solid ${C.line}`, padding: 14, display: "flex", flexDirection: "column", gap: 8, fontSize: 15, lineHeight: 1.45 }}>
         <div style={{ fontWeight: 800, fontSize: 17 }}>Cada punto vale $1</div>
-        <div>Úsalos como descuento en cualquier producto, cuando tú quieras.</div>
+        <div>Úsalos como descuento en tu compra, cuando tú quieras.</div>
         <div><b>1.</b> Al pagar en la carnicería, dile a la cajera que quieres usar tus puntos.</div>
         <div><b>2.</b> Abre “Mi cuenta” aquí en tu celular.</div>
         <div><b>3.</b> Autoriza con tu NIP y listo: se descuentan de tu compra.</div>
         {puntos !== null && puntos > 0 && <div style={{ fontWeight: 800, color: C.green }}>Hoy tienes {dinero(puntos)} para descontar.</div>}
       </div>
-      <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.5 }}>La carne para barbacoa no da puntos ni se paga con puntos. Clientes de mayoreo y compras con descuento juntan 1 punto por cada $200.</div>
+      <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.5 }}>La carne para barbacoa no da puntos. Barbacoa, bistec y molida no se pagan con puntos. Clientes de mayoreo y compras con descuento juntan 1 punto por cada $200.</div>
     </div>
   );
 }
