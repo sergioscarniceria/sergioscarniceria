@@ -224,6 +224,11 @@ function browserPrintCashCut(data: CashCutData) {
     ${expensesHtml}
     ${row("Total gastos:", "-$" + money(data.totalExpenses), true)}
   </table>
+  ${data.retiros && data.retiros.length > 0 ? `<table>
+    ${header("RETIROS DE EFECTIVO")}
+    ${data.retiros.map((r) => row(`${r.hora}${r.nota ? " " + r.nota : ""}`, "-$" + money(r.monto))).join("")}
+    ${row("Total retirado:", "-$" + money(data.totalRetiros ?? 0), true)}
+  </table>` : ""}
   <table>
     ${header("CAJA")}
     ${row("Efectivo esperado:", "$" + money(data.expectedCash))}
@@ -293,6 +298,11 @@ function fmtDate(v?: string | null) {
   return isNaN(d.getTime()) ? v : d.toLocaleDateString("es-MX", { weekday: "short", day: "numeric", month: "short", timeZone: "America/Mexico_City" });
 }
 
+/** Lo que se escribió como nota al registrar un retiro (sin el prefijo fijo). */
+function notaRetiro(v?: string | null): string {
+  return String(v || "").replace(/^Retiro de efectivo:?\s*/i, "").trim();
+}
+
 function typeName(t?: string | null) {
   if (t === "cxc_pago") return "Cobro CxC";
   if (t === "venta") return "Venta";
@@ -301,6 +311,7 @@ function typeName(t?: string | null) {
   if (t === "recarga_saldo") return "Recarga de saldo de cliente";
   if (t === "traspaso_salida") return "Traspaso enviado a la otra caja";
   if (t === "traspaso_entrada") return "Traspaso recibido de la otra caja";
+  if (t === "traspaso_retiro") return "Retiro de efectivo";
   if (t === "reconteo") return "Reconteo";
   return t || "Movimiento";
 }
@@ -377,6 +388,13 @@ export default function CajaPage() {
   const [traspasoPin, setTraspasoPin] = useState("");
   const [traspasoError, setTraspasoError] = useState("");
   const [traspasoGuardando, setTraspasoGuardando] = useState(false);
+  // Retiro de efectivo del cajón (lo avala la clave de administrador)
+  const [showRetiro, setShowRetiro] = useState(false);
+  const [retiroMonto, setRetiroMonto] = useState("");
+  const [retiroNota, setRetiroNota] = useState("");
+  const [retiroPin, setRetiroPin] = useState("");
+  const [retiroError, setRetiroError] = useState("");
+  const [retiroGuardando, setRetiroGuardando] = useState(false);
   const [showCambiarCaja, setShowCambiarCaja] = useState(false);
   const [cambiarCajaPin, setCambiarCajaPin] = useState("");
   const [cambiarCajaError, setCambiarCajaError] = useState("");
@@ -1216,6 +1234,9 @@ export default function CajaPage() {
     return allActiveMovements;
   }, [allActiveMovements, todayClosure]);
 
+  // Retiros de efectivo de todo el rango visible (para listarlos con su hora en el corte)
+  const retirosDelDia = useMemo(() => allActiveMovements.filter((m) => m.type === "traspaso_retiro").sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))), [allActiveMovements]);
+
   const stats = useMemo(() => {
     const active = activeMovements;
     const ventas = active.filter((m) => m.type === "venta");
@@ -1241,6 +1262,8 @@ export default function CajaPage() {
     // Traspasos entre cajas: mueven efectivo de un cajón a otro, no son venta ni gasto.
     const traspasosEntrada = active.filter((m) => m.type === "traspaso_entrada").reduce((a, m) => a + Number(m.amount || 0), 0);
     const traspasosSalida = active.filter((m) => m.type === "traspaso_salida").reduce((a, m) => a + Number(m.amount || 0), 0);
+    // Retiros de efectivo: el dueño saca dinero del cajón. No es venta ni gasto, solo baja el efectivo.
+    const retirosEfectivo = active.filter((m) => m.type === "traspaso_retiro").reduce((a, m) => a + Number(m.amount || 0), 0);
     // Repartidor que trajo hoy el efectivo de un cobro de otro día: entra al cajón de hoy, no es venta nueva.
     const entregasRepartidor = active
       .filter((m) => m.type === "entrega_repartidor")
@@ -1286,7 +1309,7 @@ export default function CajaPage() {
       .reduce((a, e) => a + Number(e.amount || 0), 0);
     // Si ya hay un corte previo, el fondo inicial del siguiente periodo es el contado del corte anterior
     const fondoInicial = todayClosure?.counted_cash != null ? Number(todayClosure.counted_cash) : (todayOpening?.initial_amount || 0);
-    const efectivoEsperado = fondoInicial + totalEfectivoIngreso - totalGastosEfectivo - cambioRepartidorPendiente + traspasosEntrada - traspasosSalida;
+    const efectivoEsperado = fondoInicial + totalEfectivoIngreso - totalGastosEfectivo - cambioRepartidorPendiente + traspasosEntrada - traspasosSalida - retirosEfectivo;
 
     const ticketCount = ventas.length;
     const ticketPromedio = ticketCount > 0 ? totalVentas / ticketCount : 0;
@@ -1296,7 +1319,7 @@ export default function CajaPage() {
       cxcEfectivo, cxcTarjeta, cxcTransferencia, cxcMercadoPago,
       totalVentas, totalCxc,
       totalEfectivoIngreso, totalTarjeta, totalTransferencia, totalMercadoPago, totalGeneral,
-      totalGastos, totalGastosEfectivo, totalPrestamos, fondoInicial, efectivoEsperado, traspasosEntrada, traspasosSalida, totalRecargasSaldo, recargasEfectivo, ventasConSaldo,
+      totalGastos, totalGastosEfectivo, totalPrestamos, fondoInicial, efectivoEsperado, traspasosEntrada, traspasosSalida, retirosEfectivo, totalRecargasSaldo, recargasEfectivo, ventasConSaldo,
       ticketCount, ticketPromedio,
       totalMovements: active.length,
       cancelledCount: movements.filter((m) => m.is_cancelled).length,
@@ -1469,6 +1492,38 @@ export default function CajaPage() {
     setShowTraspaso(false);
     setTraspasoMonto(""); setTraspasoNota(""); setTraspasoPin("");
     alert(`Traspaso registrado: $${money(monto)} de Caja ${cajaEquipo} a Caja ${destino}.`);
+    await loadMovements();
+  }
+
+  /** Retiro de efectivo de ESTA caja. Lo avala la clave de administrador y baja el efectivo esperado. */
+  async function guardarRetiro() {
+    const monto = Math.round(Number(retiroMonto) * 100) / 100;
+    if (!monto || monto <= 0) { setRetiroError("Escribe cuánto dinero se retira"); return; }
+    if (monto > stats.efectivoEsperado + 0.5 && !confirm(`El sistema espera $${money(stats.efectivoEsperado)} en esta caja y vas a retirar $${money(monto)}. ¿Continuar?`)) return;
+    setRetiroGuardando(true);
+    setRetiroError("");
+    if (!(await esClaveAdmin(retiroPin))) {
+      setRetiroError("Clave de administrador incorrecta");
+      setRetiroGuardando(false);
+      return;
+    }
+    const nota = retiroNota.trim().slice(0, 80);
+    const { error } = await supabase.from("cash_movements").insert([
+      { type: "traspaso_retiro", source: "caja", amount: monto, payment_method: "efectivo", reference_id: null, cashier_name: `Retiro de efectivo${nota ? `: ${nota}` : ""}`, caja: cajaEquipo },
+    ]);
+    setRetiroGuardando(false);
+    if (error) { setRetiroError("No se pudo guardar: " + error.message); return; }
+    logAudit({
+      action: "retiro_caja",
+      amount: monto,
+      entity_type: "cash_movement",
+      user_label: quienEsta() || undefined,
+      details: { descripcion: `Retiro de efectivo de Caja ${cajaEquipo}${nota ? ` (${nota})` : ""} por $${money(monto)} (avalado con clave de administrador)` },
+    });
+    const queda = stats.efectivoEsperado - monto;
+    setShowRetiro(false);
+    setRetiroMonto(""); setRetiroNota(""); setRetiroPin("");
+    alert(`Retiro registrado: $${money(monto)}. En la Caja ${cajaEquipo} deben quedar $${money(queda)}.`);
     await loadMovements();
   }
 
@@ -2123,6 +2178,19 @@ export default function CajaPage() {
       y += 3;
     }
 
+    // ═══ RETIROS DE EFECTIVO ═══
+    const retirosPdf = dayMovements.filter((m) => !m.is_cancelled && m.type === "traspaso_retiro");
+    if (retirosPdf.length > 0) {
+      sectionTitle("RETIROS DE EFECTIVO");
+      for (const m of retirosPdf) {
+        checkPage(6);
+        row(`${mxTime(m.created_at)}${notaRetiro(m.cashier_name) ? " · " + notaRetiro(m.cashier_name) : ""}`, `-$${money(m.amount)}`);
+      }
+      separator();
+      row("Total retirado", `-$${money(retirosPdf.reduce((a, m) => a + Number(m.amount || 0), 0))}`, true);
+      y += 3;
+    }
+
     // ═══ ARQUEO DE CAJA ═══
     if (cl) {
       sectionTitle("ARQUEO DE CAJA");
@@ -2514,6 +2582,7 @@ export default function CajaPage() {
       ["Cobros CxC transferencia", Number(stats.cxcTransferencia.toFixed(2))],
       ["Total CxC", Number(stats.totalCxc.toFixed(2))],
       ["Gastos del día", Number(stats.totalGastos.toFixed(2))],
+      ["Retiros de efectivo", Number(stats.retirosEfectivo.toFixed(2))],
       ["Efectivo esperado", Number(stats.efectivoEsperado.toFixed(2))],
       ["Total general", Number(stats.totalGeneral.toFixed(2))],
       ["Tickets", stats.ticketCount],
@@ -2602,6 +2671,9 @@ export default function CajaPage() {
           {!soloConsulta && (
             <button onClick={() => { setTraspasoError(""); setShowTraspaso(true); }} style={btnSec}>💵 Traspaso a Caja {otraCaja(cajaEquipo)}</button>
           )}
+          {!soloConsulta && (
+            <button onClick={() => { setRetiroError(""); setRetiroPin(""); setShowRetiro(true); }} style={btnSec}>🏦 Retiro de efectivo</button>
+          )}
           <button onClick={() => { setCambiarCajaError(""); setCambiarCajaPin(""); setShowCambiarCaja(true); }} style={{ ...btnSec, fontSize: 12 }}>⚙️ Cambiar caja de este equipo</button>
           <button
             onClick={() => { const nuevo: ModoWhatsApp = modoWa === "app" ? "web" : "app"; setModoWhatsApp(nuevo); setModoWa(nuevo); }}
@@ -2621,6 +2693,36 @@ export default function CajaPage() {
           <div style={{ marginBottom: 14, padding: 12, borderRadius: 14, background: "#e8f3ec", border: "1px solid #9cc9ae", color: "#1f5c3b", fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
             <span>La Caja 2 no tiene apertura hoy. Registra con cuánto dinero empieza (su fondo para dar cambio).</span>
             <button onClick={() => setTab("apertura")} style={btnPri}>Abrir Caja 2</button>
+          </div>
+        )}
+
+        {showRetiro && (
+          <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", zIndex: 1000, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }} onClick={() => setShowRetiro(false)}>
+            <div onClick={(e) => e.stopPropagation()} style={{ background: "white", borderRadius: 20, padding: 22, width: "100%", maxWidth: 420, display: "grid", gap: 12 }}>
+              <h2 style={{ margin: 0, color: C.text, fontSize: 20 }}>Retiro de efectivo · Caja {cajaEquipo}</h2>
+              <div style={{ color: C.muted, fontSize: 13 }}>Sale efectivo de este cajón. No cuenta como venta ni como gasto; solo baja lo que debe haber en caja.</div>
+              <div style={{ background: C.bgSoft, borderRadius: 12, padding: 10, fontSize: 14, display: "grid", gap: 4 }}>
+                <div style={{ display: "flex", justifyContent: "space-between" }}><span>En caja según el sistema</span><b>${money(stats.efectivoEsperado)}</b></div>
+                {Number(retiroMonto) > 0 && <div style={{ display: "flex", justifyContent: "space-between" }}><span>Después del retiro quedan</span><b>${money(stats.efectivoEsperado - Number(retiroMonto))}</b></div>}
+              </div>
+              <div>
+                <div style={fieldLabel}>Monto que se retira</div>
+                <input type="number" inputMode="decimal" value={retiroMonto} onChange={(e) => setRetiroMonto(e.target.value)} placeholder="0" style={inputSt} autoFocus />
+              </div>
+              <div>
+                <div style={fieldLabel}>Nota (opcional)</div>
+                <input value={retiroNota} onChange={(e) => setRetiroNota(e.target.value)} placeholder="Ej. depósito al banco" style={inputSt} />
+              </div>
+              <div>
+                <div style={fieldLabel}>Clave de administrador</div>
+                <input type="password" inputMode="numeric" value={retiroPin} onChange={(e) => setRetiroPin(e.target.value)} onKeyDown={(e) => e.key === "Enter" && guardarRetiro()} placeholder="••••" style={inputSt} />
+              </div>
+              {retiroError && <div style={{ color: C.danger, fontWeight: 700, fontSize: 14 }}>{retiroError}</div>}
+              <div style={{ display: "flex", gap: 10 }}>
+                <button onClick={() => setShowRetiro(false)} style={{ ...btnSec, flex: 1 }}>Cancelar</button>
+                <button onClick={guardarRetiro} disabled={retiroGuardando} style={{ ...btnPri, flex: 1 }}>{retiroGuardando ? "Guardando..." : "Registrar retiro"}</button>
+              </div>
+            </div>
           </div>
         )}
 
@@ -3247,6 +3349,20 @@ export default function CajaPage() {
         {/* ═══ TAB: RECONTEO ═══ */}
         {tab === "reconteo" && (
           <Panel title="Reconteo a medio turno" subtitle="Verifica que el efectivo cuadre sin cerrar la caja">
+            {retirosDelDia.length > 0 && (
+              <div style={{ background: "white", border: `1px solid ${C.border}`, borderRadius: 18, padding: 14, display: "grid", gap: 6, marginBottom: 14 }}>
+                <div style={{ fontWeight: 800, color: C.text }}>🏦 Retiros de efectivo ({retirosDelDia.length})</div>
+                {retirosDelDia.map((m) => (
+                  <div key={m.id} style={{ display: "flex", justifyContent: "space-between", gap: 10, fontSize: 14 }}>
+                    <span>{mxTime(m.created_at)}{notaRetiro(m.cashier_name) ? ` · ${notaRetiro(m.cashier_name)}` : ""}</span>
+                    <b style={{ color: C.danger }}>-${money(m.amount)}</b>
+                  </div>
+                ))}
+                <div style={{ borderTop: `1px solid ${C.border}`, paddingTop: 6, display: "flex", justifyContent: "space-between", fontWeight: 800 }}>
+                  <span>Total retirado</span><span>${money(retirosDelDia.reduce((a, m) => a + Number(m.amount || 0), 0))}</span>
+                </div>
+              </div>
+            )}
             <div style={{ background: C.bgSoft, border: `1px solid ${C.border}`, borderRadius: 18, padding: 14, display: "grid", gap: 10, marginBottom: 14 }}>
               <SummaryRow label="Fondo inicial" value={`$${money(stats.fondoInicial)}`} />
               <SummaryRow label="(+) Ingresos efectivo" value={`$${money(stats.totalEfectivoIngreso)}`} />
@@ -3255,6 +3371,7 @@ export default function CajaPage() {
               {stats.ventasConSaldo > 0 && <SummaryRow label="Ventas pagadas con saldo (no entra dinero: ya entró al recargar)" value={`$${money(stats.ventasConSaldo)}`} />}
               {stats.traspasosEntrada > 0 && <SummaryRow label="(+) Traspasos recibidos de la otra caja" value={`$${money(stats.traspasosEntrada)}`} />}
               {stats.traspasosSalida > 0 && <SummaryRow label="(-) Traspasos enviados a la otra caja" value={`-$${money(stats.traspasosSalida)}`} color={C.danger} />}
+              {stats.retirosEfectivo > 0 && <SummaryRow label="(-) Retiros de efectivo" value={`-$${money(stats.retirosEfectivo)}`} color={C.danger} />}
               <div style={{ borderTop: `2px solid ${C.border}`, paddingTop: 10 }}>
                 <SummaryRow label="= Efectivo esperado" value={`$${money(stats.efectivoEsperado)}`} bold />
               </div>
@@ -3362,6 +3479,20 @@ export default function CajaPage() {
         {/* ═══ TAB: CIERRE ═══ */}
         {tab === "cierre" && (
           <Panel title="Cierre de caja" subtitle="Cuenta billete por billete y compara contra sistema">
+            {retirosDelDia.length > 0 && (
+              <div style={{ background: "white", border: `1px solid ${C.border}`, borderRadius: 18, padding: 14, display: "grid", gap: 6, marginBottom: 14 }}>
+                <div style={{ fontWeight: 800, color: C.text }}>🏦 Retiros de efectivo ({retirosDelDia.length})</div>
+                {retirosDelDia.map((m) => (
+                  <div key={m.id} style={{ display: "flex", justifyContent: "space-between", gap: 10, fontSize: 14 }}>
+                    <span>{mxTime(m.created_at)}{notaRetiro(m.cashier_name) ? ` · ${notaRetiro(m.cashier_name)}` : ""}</span>
+                    <b style={{ color: C.danger }}>-${money(m.amount)}</b>
+                  </div>
+                ))}
+                <div style={{ borderTop: `1px solid ${C.border}`, paddingTop: 6, display: "flex", justifyContent: "space-between", fontWeight: 800 }}>
+                  <span>Total retirado</span><span>${money(retirosDelDia.reduce((a, m) => a + Number(m.amount || 0), 0))}</span>
+                </div>
+              </div>
+            )}
             <div style={{ background: C.bgSoft, border: `1px solid ${C.border}`, borderRadius: 18, padding: 14, display: "grid", gap: 10, marginBottom: 14 }}>
               <SummaryRow label="Fondo inicial" value={`$${money(stats.fondoInicial)}`} />
               <SummaryRow label="(+) Ingresos efectivo" value={`$${money(stats.totalEfectivoIngreso)}`} />
@@ -3370,6 +3501,7 @@ export default function CajaPage() {
               {stats.ventasConSaldo > 0 && <SummaryRow label="Ventas pagadas con saldo (no entra dinero: ya entró al recargar)" value={`$${money(stats.ventasConSaldo)}`} />}
               {stats.traspasosEntrada > 0 && <SummaryRow label="(+) Traspasos recibidos de la otra caja" value={`$${money(stats.traspasosEntrada)}`} />}
               {stats.traspasosSalida > 0 && <SummaryRow label="(-) Traspasos enviados a la otra caja" value={`-$${money(stats.traspasosSalida)}`} color={C.danger} />}
+              {stats.retirosEfectivo > 0 && <SummaryRow label="(-) Retiros de efectivo" value={`-$${money(stats.retirosEfectivo)}`} color={C.danger} />}
               <div style={{ borderTop: `2px solid ${C.border}`, paddingTop: 10 }}>
                 <SummaryRow label="= Efectivo esperado" value={`$${money(stats.efectivoEsperado)}`} bold />
               </div>
@@ -3523,6 +3655,8 @@ export default function CajaPage() {
                     cancelaciones: cancelledMovements.length,
                     montoCancelado: cancelledMovements.reduce((a, m) => a + Number(m.amount || 0), 0),
                     expensesList: expenses.map((e) => ({ concept: e.concept, amount: Number(e.amount || 0) })),
+                    retiros: retirosDelDia.map((m) => ({ hora: mxTime(m.created_at), monto: Number(m.amount || 0), nota: notaRetiro(m.cashier_name) })),
+                    totalRetiros: retirosDelDia.reduce((a, m) => a + Number(m.amount || 0), 0),
                     fondoInicial: stats.fondoInicial,
                   };
                   const ok = await printCashCut(cutData);

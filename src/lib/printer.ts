@@ -545,6 +545,9 @@ export type CashCutData = {
   montoCancelado?: number;     // Monto total cancelado
   expensesList?: { concept: string; amount: number }[];  // Desglose de gastos
   fondoInicial?: number;       // Fondo inicial de caja
+  // Retiros de efectivo del día (con clave de administrador): hora, monto y nota
+  retiros?: { hora: string; monto: number; nota?: string }[];
+  totalRetiros?: number;
 };
 
 export function buildCashCutBytes(data: CashCutData): number[] {
@@ -638,6 +641,22 @@ export function buildCashCutBytes(data: CashCutData): number[] {
   b.push(...twoColumns("Total gastos:", `-$${money(data.totalExpenses)}`));
   b.push(...CMD.BOLD_OFF);
   b.push(...line(""));
+
+  // Retiros de efectivo
+  if (data.retiros && data.retiros.length > 0) {
+    b.push(...CMD.BOLD_ON);
+    b.push(...line("RETIROS DE EFECTIVO"));
+    b.push(...CMD.BOLD_OFF);
+    b.push(...separatorLine("-"));
+    for (const r of data.retiros) {
+      b.push(...twoColumns(`${r.hora}${r.nota ? " " + r.nota.slice(0, 14) : ""}`, `-$${money(r.monto)}`));
+    }
+    b.push(...separatorLine("-"));
+    b.push(...CMD.BOLD_ON);
+    b.push(...twoColumns("Total retirado:", `-$${money(data.totalRetiros ?? data.retiros.reduce((a, r) => a + r.monto, 0))}`));
+    b.push(...CMD.BOLD_OFF);
+    b.push(...line(""));
+  }
 
   // Caja
   b.push(...CMD.BOLD_ON);
