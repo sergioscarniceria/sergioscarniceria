@@ -2839,7 +2839,7 @@ function Regalos({ customerId, buscar, onVolver, onEntrar }: { customerId: strin
         <div><b>3.</b> Autoriza con tu NIP y listo: se descuentan de tu compra.</div>
         {puntos !== null && puntos > 0 && <div style={{ fontWeight: 800, color: C.green }}>Hoy tienes {dinero(puntos)} para descontar.</div>}
       </div>
-      <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.5 }}>La carne para barbacoa no da puntos. Clientes de mayoreo y compras con descuento juntan 1 punto por cada $200.</div>
+      <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.5 }}>La carne para barbacoa no da puntos ni se paga con puntos. Clientes de mayoreo y compras con descuento juntan 1 punto por cada $200.</div>
     </div>
   );
 }
