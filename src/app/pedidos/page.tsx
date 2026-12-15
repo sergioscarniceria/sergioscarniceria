@@ -105,6 +105,7 @@ const [dateDraft, setDateDraft] = useState<string>("");
 const [editOrder, setEditOrder] = useState<Order | null>(null);
 const [editLineas, setEditLineas] = useState<EditLinea[]>([]);
 const [editNotas, setEditNotas] = useState("");
+const [editFecha, setEditFecha] = useState("");
 const [editGuardando, setEditGuardando] = useState(false);
 const [catalogo, setCatalogo] = useState<ProductoCat[]>([]);
 const [editNuevoProd, setEditNuevoProd] = useState("");
@@ -285,6 +286,7 @@ const [editNuevoProd, setEditNuevoProd] = useState("");
   async function abrirEditar(o: Order) {
     setEditOrder(o);
     setEditNotas(o.notes || "");
+    setEditFecha(normalizeDateOnly(o.delivery_date) || getTodayDateInput());
     setEditNuevoProd("");
     setEditLineas(
       (o.order_items || []).map((i) => ({
@@ -369,6 +371,8 @@ const [editNuevoProd, setEditNuevoProd] = useState("");
       // Si el pedido lleva descuento de mayoreo, se recalcula sobre lo que sí admite descuento
       const pct = Number(fresco.discount_percent || 0);
       const cambiosOrden: Record<string, unknown> = { notes: editNotas.trim() || null };
+      // Fecha de entrega: solo se toca si de verdad cambió
+      if (editFecha && editFecha !== normalizeDateOnly(editOrder.delivery_date)) cambiosOrden.delivery_date = editFecha;
       if (pct > 0) {
         const nombres = Array.from(new Set(vivas.map((l) => l.product)));
         const { data: prods } = await supabase.from("products").select("name, is_excluded_from_discount").in("name", nombres);
@@ -867,6 +871,9 @@ const [editNuevoProd, setEditNuevoProd] = useState("");
               </select>
               <button onClick={agregarLineaEditar} disabled={!editNuevoProd} style={{ padding: "10px 14px", borderRadius: 10, border: "none", fontWeight: 800, background: COLORS.primary, color: "white", cursor: editNuevoProd ? "pointer" : "not-allowed", opacity: editNuevoProd ? 1 : 0.5 }}>Agregar</button>
             </div>
+
+            <label style={{ fontSize: 13, fontWeight: 700, color: COLORS.text }}>Fecha de entrega</label>
+            <input type="date" value={editFecha} min={getTodayDateInput()} onChange={(e) => setEditFecha(e.target.value)} style={{ padding: 10, borderRadius: 10, border: `1px solid ${COLORS.border}`, fontSize: 16, fontWeight: 700 }} />
 
             <label style={{ fontSize: 13, fontWeight: 700, color: COLORS.text }}>Notas del pedido</label>
             <textarea value={editNotas} onChange={(e) => setEditNotas(e.target.value)} rows={4} style={{ padding: 10, borderRadius: 10, border: `1px solid ${COLORS.border}`, fontSize: 15, fontFamily: "inherit", resize: "vertical" }} />
