@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { getSupabaseClient } from "@/lib/supabase";
 import { ordenarRuta, ubicar, ligaRutaGoogle } from "@/lib/rutaEntrega";
 
-type Vehiculo = { id: string; nombre: string; placas: string | null; km_actual: number | null };
+type Vehiculo = { id: string; nombre: string; placas: string | null; km_actual: number | null; solo_admin?: boolean };
 type Abierto = { id: string; vehiculo_id: string; chofer: string; tipo: string; motivo: string | null; salida_at: string; km_inicio: number | null; pedidos?: string[] };
 type PedidoLista = { id: string; cliente: string; direccion: string; enCamino: boolean; repartidor: string };
 type PedidoRuta = { id: string; cliente: string; direccion: string; lat: number | null; lng: number | null; estado: string; telefono: string | null };
@@ -40,7 +40,7 @@ const btn = (bg: string, color = "#fff"): React.CSSProperties => ({ padding: "14
 export default function CamionetaPanel({ chofer, pedidos = [], onSalidaConPedidos, todos = [], onEntregado, onNoEntregado }: {
   chofer: string;
   pedidos?: PedidoLista[];
-  onSalidaConPedidos?: (ids: string[]) => void | Promise<void>;
+  onSalidaConPedidos?: (ids: string[], quien?: string) => void | Promise<void>;
   todos?: PedidoRuta[];
   onEntregado?: (id: string) => void;
   onNoEntregado?: (id: string) => void;
@@ -55,6 +55,7 @@ export default function CamionetaPanel({ chofer, pedidos = [], onSalidaConPedido
   const [tipo, setTipo] = useState("reparto");
   const [motivo, setMotivo] = useState("");
   const [kmTexto, setKmTexto] = useState("");
+  const [clave, setClave] = useState("");
   const [monto, setMonto] = useState("");
   const [litros, setLitros] = useState("");
   const [error, setError] = useState("");
@@ -108,8 +109,8 @@ export default function CamionetaPanel({ chofer, pedidos = [], onSalidaConPedido
   if (!vehiculo) return null;
 
   function abrir(cual: "salir" | "regresar" | "carga") {
-    if (!chofer.trim() && cual !== "regresar") { alert("Primero elige tu nombre en la lista de repartidores."); return; }
-    setError(""); setKmTexto(""); setMonto(""); setLitros(""); setMotivo(""); setTipo("reparto"); setConfirmar(false);
+    if (!chofer.trim() && cual !== "regresar" && !vehiculo?.solo_admin) { alert("Primero elige tu nombre en la lista de repartidores."); return; }
+    setClave(""); setError(""); setKmTexto(""); setMonto(""); setLitros(""); setMotivo(""); setTipo("reparto"); setConfirmar(false);
     // Ya vienen palomeados los que este chofer tiene "en camino"
     setElegidos(pedidos.filter((p) => p.enCamino && p.repartidor === chofer.trim()).map((p) => p.id));
     setModal(cual);
@@ -125,7 +126,7 @@ export default function CamionetaPanel({ chofer, pedidos = [], onSalidaConPedido
       return;
     }
     if (body.accion === "salir" && Array.isArray(body.pedidos) && body.pedidos.length > 0) {
-      if (onSalidaConPedidos) await onSalidaConPedidos(body.pedidos as string[]);
+      if (onSalidaConPedidos) await onSalidaConPedidos(body.pedidos as string[], vehiculo?.solo_admin ? "Sergio" : undefined);
       setVerRuta(true);
     }
     setModal(null); setAviso(listo); setTimeout(() => setAviso(""), 6000);
@@ -137,7 +138,7 @@ export default function CamionetaPanel({ chofer, pedidos = [], onSalidaConPedido
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
         <div>
           <div style={{ fontWeight: 900, fontSize: 17, color: C.text }}>🚚 {vehiculo.nombre}</div>
-          <div style={{ fontSize: 13, color: C.muted }}>Último kilometraje: {km(vehiculo.km_actual)}</div>
+          <div style={{ fontSize: 13, color: C.muted }}>{vehiculo.solo_admin ? "🔒 Solo con clave de administrador" : `Último kilometraje: ${km(vehiculo.km_actual)}`}</div>
         </div>
         {vehiculos.length > 1 && (
           <select value={vehiculo.id} onChange={(e) => setVehiculoId(e.target.value)} style={{ padding: "8px 10px", borderRadius: 10, border: `1px solid ${C.line}`, fontWeight: 700 }}>
@@ -199,12 +200,12 @@ export default function CamionetaPanel({ chofer, pedidos = [], onSalidaConPedido
         {abierto
           ? <button onClick={() => abrir("regresar")} style={{ ...btn(C.green), flex: "1 1 160px" }}>✅ Ya regresé</button>
           : <button onClick={() => abrir("salir")} style={{ ...btn(C.primary), flex: "1 1 160px" }}>🚚 Salgo en camioneta</button>}
-        <button onClick={() => abrir("carga")} style={{ ...btn("#fff", C.text), flex: "1 1 160px" }}>⛽ Cargué gasolina</button>
+        {!vehiculo.solo_admin && <button onClick={() => abrir("carga")} style={{ ...btn("#fff", C.text), flex: "1 1 160px" }}>⛽ Cargué gasolina</button>}
       </div>
 
       {modal === "salir" && (
         <div style={overlay}><div style={caja}>
-          <div style={{ fontSize: 20, fontWeight: 900 }}>🚚 Salida · {chofer}</div>
+          <div style={{ fontSize: 20, fontWeight: 900 }}>🚚 Salida · {vehiculo.solo_admin ? vehiculo.nombre : chofer}</div>
           <div style={{ fontSize: 14, color: C.muted }}>¿A qué sales?</div>
           {TIPOS.map((t) => (
             <button key={t.id} onClick={() => setTipo(t.id)} style={{ ...btn(tipo === t.id ? C.primary : "#fff", tipo === t.id ? "#fff" : C.text), textAlign: "left" }}>
@@ -231,11 +232,12 @@ export default function CamionetaPanel({ chofer, pedidos = [], onSalidaConPedido
             </div>
           )}
           {tipo !== "reparto" && <input value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder={tipo === "negocio" ? "¿A qué vas? Ej. por Celeste a Bernal" : "¿Qué mandado? Ej. llevar mandado a Bernal"} style={{ ...input, fontSize: 16, fontWeight: 600 }} />}
-          {vehiculo.km_actual === null
+          {vehiculo.solo_admin && <input type="password" inputMode="numeric" autoComplete="off" value={clave} onChange={(e) => setClave(e.target.value)} placeholder="Clave de administrador" style={input} />}
+          {vehiculo.km_actual === null || vehiculo.solo_admin
             ? <input type="number" inputMode="numeric" value={kmTexto} onChange={(e) => setKmTexto(e.target.value)} placeholder="Kilometraje del tablero" style={input} />
             : <div style={{ fontSize: 14, color: C.muted }}>Sales con {km(vehiculo.km_actual)}. El kilometraje se te pide al regresar.</div>}
           {error && <div style={{ color: C.danger, fontWeight: 700, fontSize: 14 }}>{error}</div>}
-          <button disabled={guardando} onClick={() => enviar({ accion: "salir", vehiculo_id: vehiculo.id, chofer, tipo, motivo, km_inicio: kmTexto, pedidos: tipo === "reparto" ? elegidos : [] }, "Salida registrada. Al regresar toca “Ya regresé”.")} style={btn(C.green)}>{guardando ? "Guardando…" : "Registrar salida"}</button>
+          <button disabled={guardando} onClick={() => enviar({ accion: "salir", vehiculo_id: vehiculo.id, chofer, tipo, motivo, clave, km_inicio: kmTexto, pedidos: tipo === "reparto" ? elegidos : [] }, "Salida registrada. Al regresar toca “Ya regresé”.")} style={btn(C.green)}>{guardando ? "Guardando…" : "Registrar salida"}</button>
           <button onClick={() => setModal(null)} style={btn("#fff", C.text)}>Cancelar</button>
         </div></div>
       )}

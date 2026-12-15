@@ -236,13 +236,14 @@ export default function RepartidoresPage() {
   }
 
   // Pedidos palomeados al salir en camioneta: quedan "en camino" de una vez, sin marcarlos uno por uno
-  async function marcarEnCaminoVarios(ids: string[]) {
+  async function marcarEnCaminoVarios(ids: string[], quien?: string) {
+    const nombre = (quien || driverName).trim();
     const pendientes = orders.filter((o) => ids.includes(o.id) && o.delivery_status !== "en_camino");
-    if (pendientes.length > 0 && driverName.trim()) {
+    if (pendientes.length > 0 && nombre) {
       const { error } = await supabase.from("orders").update({
         delivery_status: "en_camino",
         delivery_started_at: new Date().toISOString(),
-        delivery_driver: driverName.trim(),
+        delivery_driver: nombre,
       }).in("id", pendientes.map((o) => o.id));
       if (error) { alert("La salida se registró, pero no se pudieron marcar los pedidos en camino. Márcalos abajo."); console.log(error); }
     }

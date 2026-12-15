@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { detectarPoblacion } from "@/lib/rutaEntrega";
+import { identificarPorPin } from "@/lib/auth-server";
+import { checkRateLimit, getClientIP } from "@/lib/rate-limit";
 
 /**
  * POST /api/camioneta — bitácora de la camioneta de reparto (viajes, gasolina y costo por pedido).
@@ -30,7 +32,7 @@ export async function POST(request: Request) {
 
     if (accion === "estado") {
       const [{ data: vehiculos }, { data: abiertos }] = await Promise.all([
-        sb.from("vehiculos").select("id, nombre, placas, km_actual").eq("activo", true).order("created_at"),
+        sb.from("vehiculos").select("id, nombre, placas, km_actual, solo_admin").eq("activo", true).order("created_at"),
         sb.from("vehiculo_viajes").select("id, vehiculo_id, chofer, tipo, motivo, salida_at, km_inicio, pedidos").is("regreso_at", null).eq("anulado", false),
       ]);
       return NextResponse.json({ success: true, vehiculos: vehiculos || [], abiertos: abiertos || [] });
@@ -39,12 +41,22 @@ export async function POST(request: Request) {
     if (accion === "salir") {
       const tipo = String(body?.tipo || "");
       const motivo = String(body?.motivo || "").trim().slice(0, 200);
-      if (!chofer) return err("Primero elige quién eres en la lista de repartidores.");
       if (!["reparto", "negocio", "personal"].includes(tipo)) return err("Elige a qué sales.");
       if (tipo !== "reparto" && motivo.length < 3) return err("Escribe a qué vas (el motivo del viaje).");
-      const { data: v } = await sb.from("vehiculos").select("id, km_actual").eq("id", String(body?.vehiculo_id || "")).maybeSingle();
+      const { data: v } = await sb.from("vehiculos").select("id, km_actual, solo_admin").eq("id", String(body?.vehiculo_id || "")).maybeSingle();
       if (!v) return err("Camioneta no encontrada.");
-      let kmInicio = v.km_actual === null ? NaN : Number(v.km_actual);
+      // Camioneta del dueño: solo sale con la clave del administrador y se anota como suya
+      let quienManeja = chofer;
+      if (v.solo_admin) {
+        const rl = checkRateLimit(`camioneta-admin:${getClientIP(request)}`, { limit: 5, windowSeconds: 60 });
+        if (!rl.allowed) return err("Demasiados intentos. Espera un minuto.", 429);
+        const quien = await identificarPorPin(String(body?.clave || "").trim());
+        if (!quien || quien.role !== "admin") return err("Esta camioneta solo la puede sacar el administrador. Clave incorrecta.", 403);
+        quienManeja = "Sergio";
+      }
+      if (!quienManeja) return err("Primero elige quién eres en la lista de repartidores.");
+      // En la camioneta del dueño el tablero se anota siempre al salir (se usa también fuera del negocio)
+      let kmInicio = v.km_actual === null || v.solo_admin ? NaN : Number(v.km_actual);
       if (!Number.isFinite(kmInicio)) {
         kmInicio = num(body?.km_inicio);
         if (!Number.isFinite(kmInicio) || kmInicio <= 0) return err("Escribe el kilometraje que marca el tablero.", 422);
@@ -52,7 +64,7 @@ export async function POST(request: Request) {
       }
       const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
       const pedidos = tipo === "reparto" && Array.isArray(body?.pedidos) ? Array.from(new Set((body.pedidos as unknown[]).map(String).filter((x) => uuid.test(x)))).slice(0, 80) : [];
-      const { data, error } = await sb.from("vehiculo_viajes").insert({ vehiculo_id: v.id, chofer, tipo, motivo: motivo || null, km_inicio: kmInicio, pedidos }).select("id").single();
+      const { data, error } = await sb.from("vehiculo_viajes").insert({ vehiculo_id: v.id, chofer: quienManeja, tipo, motivo: motivo || null, km_inicio: kmInicio, pedidos }).select("id").single();
       if (error || !data) return err(/duplicate|unique/i.test(error?.message || "") ? "La camioneta ya tiene una salida abierta. Primero hay que registrar el regreso." : "No se pudo registrar la salida.");
       return NextResponse.json({ success: true, viaje_id: data.id, km_inicio: kmInicio });
     }
@@ -83,8 +95,9 @@ export async function POST(request: Request) {
       if (!chofer) return err("Primero elige quién eres en la lista de repartidores.");
       if (!Number.isFinite(monto) || monto <= 0 || monto > 10000) return err("Escribe cuánto dinero cargaste.");
       if (!Number.isFinite(km) || km <= 0) return err("Escribe el kilometraje que marca el tablero.");
-      const { data: v } = await sb.from("vehiculos").select("id, km_actual").eq("id", String(body?.vehiculo_id || "")).maybeSingle();
+      const { data: v } = await sb.from("vehiculos").select("id, km_actual, solo_admin").eq("id", String(body?.vehiculo_id || "")).maybeSingle();
       if (!v) return err("Camioneta no encontrada.");
+      if (v.solo_admin) return err("En esta camioneta no se registran cargas: su gasolina se calcula con el rendimiento fijo.");
       const actual = v.km_actual === null ? null : Number(v.km_actual);
       if (actual !== null && km < actual) return err(`El tablero no puede marcar menos que el último registro (${actual.toLocaleString("es-MX")} km). Revisa el número.`);
       if (actual !== null && km - actual > 600 && body?.confirmar !== true) {
@@ -106,6 +119,8 @@ export async function POST(request: Request) {
       if (typeof body?.nombre === "string" && body.nombre.trim()) cambios.nombre = body.nombre.trim().slice(0, 60);
       if (typeof body?.placas === "string") cambios.placas = body.placas.trim().slice(0, 20) || null;
       if (body?.km_actual !== undefined && Number.isFinite(num(body.km_actual))) cambios.km_actual = num(body.km_actual);
+      if (body?.km_por_litro !== undefined && num(body.km_por_litro) > 0) cambios.km_por_litro = num(body.km_por_litro);
+      if (body?.precio_litro !== undefined && num(body.precio_litro) > 0) cambios.precio_litro = num(body.precio_litro);
       if (body?.id) await sb.from("vehiculos").update(cambios).eq("id", String(body.id));
       else if (cambios.nombre) await sb.from("vehiculos").insert(cambios);
       return NextResponse.json({ success: true });
@@ -127,7 +142,7 @@ export async function POST(request: Request) {
       const dias = Math.min(370, Math.max(1, num(body?.dias) || 30));
       const desde = new Date(Date.now() - dias * 86400000).toISOString();
       const [{ data: vehiculos }, { data: cargasTodas }, { data: viajes }, { data: choferes }, { data: abiertos }] = await Promise.all([
-        sb.from("vehiculos").select("id, nombre, placas, km_actual, activo").order("created_at"),
+        sb.from("vehiculos").select("id, nombre, placas, km_actual, activo, solo_admin, km_por_litro, precio_litro").order("created_at"),
         sb.from("vehiculo_cargas").select("id, vehiculo_id, chofer, monto, litros, km, created_at").eq("anulado", false).order("km", { ascending: true }).range(0, 4999),
         sb.from("vehiculo_viajes").select("id, vehiculo_id, chofer, tipo, motivo, salida_at, regreso_at, km_inicio, km_fin, pedidos").eq("anulado", false).not("regreso_at", "is", null).gte("salida_at", desde).order("salida_at", { ascending: false }).range(0, 4999),
         sb.from("vehiculo_choferes").select("chofer, sueldo_semanal, prestaciones_pct, horas_semana"),
@@ -149,6 +164,11 @@ export async function POST(request: Request) {
             costoKm = pesos / km;
             if (litros > 0 && resto.every((c) => Number(c.litros || 0) > 0)) kmPorLitro = km / litros;
           }
+        }
+        // Rendimiento fijo (camioneta del dueño): precio del litro entre km por litro, sin registrar cargas
+        if (Number(v.km_por_litro) > 0 && Number(v.precio_litro) > 0) {
+          kmPorLitro = Number(v.km_por_litro);
+          costoKm = Number(v.precio_litro) / kmPorLitro;
         }
         costoKmPorVehiculo.set(v.id, { costoKm, kmPorLitro, cargas: cs.length });
       }
