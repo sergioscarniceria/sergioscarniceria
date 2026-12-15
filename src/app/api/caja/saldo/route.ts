@@ -143,7 +143,7 @@ export async function POST(request: Request) {
         const { data: hecho } = await sb.from("canje_solicitudes")
           .update({ estado: "autorizada", resuelta_at: new Date().toISOString(), autorizo: firma })
           .eq("id", id).eq("estado", "pendiente").gt("expires_at", new Date().toISOString()).select("id");
-        if (!hecho || hecho.length === 0) return NextResponse.json({ error: "Esta solicitud ya no está vigente. Vuelve a elegir el regalo." }, { status: 400 });
+        if (!hecho || hecho.length === 0) return NextResponse.json({ error: "Esta solicitud ya no está vigente. Vuelve a pedir el descuento de puntos." }, { status: 400 });
         return NextResponse.json({ success: true, estado: "autorizada" });
       }
 

@@ -348,7 +348,7 @@ function renglonesPuntos(ticket: TicketData): string[] {
   if (ticket.puntos === null || ticket.puntos === undefined) return [];
   const r = [`TUS PUNTOS: ${Math.floor(Number(ticket.puntos) || 0).toLocaleString("es-MX")}`];
   if (ticket.puntosCompra && ticket.puntosCompra > 0) r.push(`Con esta compra juntas ${ticket.puntosCompra} mas`);
-  r.push("Cambialos por regalos en caja");
+  r.push("Cada punto vale $1 en tu compra");
   return r;
 }
 

@@ -2141,7 +2141,7 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
       const x = await llamarSaldo({ accion: "autorizar", solicitud_id: cobro.id, pin: pinCobro, tipo: cobro.canje ? "canje" : "saldo" });
       if (!x) { setMsgCobro({ ok: false, t: "Tu sesión expiró. Vuelve a entrar." }); return; }
       if (!x.ok) { setMsgCobro({ ok: false, t: x.r?.error || "No se pudo autorizar." }); setPinCobro(""); return; }
-      setMsgCobro({ ok: true, t: cobro.canje ? "✅ Canje autorizado. ¡Disfruta tu regalo!" : "✅ Pago autorizado. ¡Gracias por tu compra!" });
+      setMsgCobro({ ok: true, t: cobro.canje ? "✅ Listo, tus puntos ya se descontaron de tu compra." : "✅ Pago autorizado. ¡Gracias por tu compra!" });
       setPinCobro(""); setPinCobro2("");
       await refrescarSaldo();
       setTimeout(() => { setCobro(null); setMsgCobro(null); }, 3500);
@@ -2455,8 +2455,8 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
             <div style={{ fontSize: 15, fontWeight: 700, color: C.muted }}>Sergio&apos;s Carnicería · Caja {cobro.caja}</div>
             {cobro.canje ? (
               <>
-                <div style={{ fontSize: 18, fontWeight: 800 }}>¿Autorizas cambiar tus puntos por este regalo?</div>
-                <div style={{ fontSize: 22, fontWeight: 900, color: C.primary, lineHeight: 1.2 }}>🎁 {cobro.canje.regalo || "Regalo"}</div>
+                <div style={{ fontSize: 18, fontWeight: 800 }}>¿Autorizas usar tus puntos en esta compra?</div>
+                <div style={{ fontSize: 22, fontWeight: 900, color: C.primary, lineHeight: 1.2 }}>⭐ {cobro.canje.regalo || "Descuento con puntos"}</div>
                 <div style={{ fontSize: 30, fontWeight: 900, color: C.primary, lineHeight: 1 }}>{cobro.canje.puntos.toLocaleString("es-MX")} puntos</div>
               </>
             ) : (
@@ -2475,7 +2475,7 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
                   <input type="password" inputMode="numeric" maxLength={4} value={pinCobro2} onChange={(e) => setPinCobro2(e.target.value.replace(/\D/g, "").slice(0, 4))} placeholder="Repite tu PIN" style={{ ...inputStyle, textAlign: "center", fontSize: 26, letterSpacing: 8 }} />
                 )}
                 {msgCobro && <div style={{ fontSize: 14, fontWeight: 700, color: "#b3261e" }}>{msgCobro.t}</div>}
-                <button onClick={autorizarCobro} disabled={autorizando} style={{ minHeight: 54, borderRadius: 14, border: "none", background: "#1f7a4d", color: "#fff", fontWeight: 900, fontSize: 18, cursor: "pointer" }}>{autorizando ? "Autorizando…" : cobro.canje ? "Autorizar canje" : "Autorizar pago"}</button>
+                <button onClick={autorizarCobro} disabled={autorizando} style={{ minHeight: 54, borderRadius: 14, border: "none", background: "#1f7a4d", color: "#fff", fontWeight: 900, fontSize: 18, cursor: "pointer" }}>{autorizando ? "Autorizando…" : cobro.canje ? "Usar mis puntos" : "Autorizar pago"}</button>
                 <button onClick={rechazarCobro} disabled={autorizando} style={{ minHeight: 46, borderRadius: 14, border: `1px solid ${C.line}`, background: "#fff", fontWeight: 700, cursor: "pointer" }}>No autorizo</button>
               </>
             )}
@@ -2550,7 +2550,7 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
           <div style={{ fontSize: 13, color: C.muted, fontWeight: 600 }}>Mis puntos</div>
           <div style={{ fontSize: 28, fontWeight: 900, color: C.primary }}>{info.puntos.toLocaleString("es-MX")}</div>
           <div style={{ fontSize: 12, color: C.muted, fontWeight: 600 }}>
-            {info.puntos >= CANJES[0].puntos ? "Ya te alcanza para un regalo" : `Te faltan ${CANJES[0].puntos - info.puntos} para tu primer regalo`}
+            {info.puntos > 0 ? `Valen ${dinero(info.puntos)} de descuento` : "Cada punto vale $1"}
           </div>
         </div>
         <div style={{ ...tarjeta, gap: 2, background: adeudo > 0 ? C.amberSoft : C.card, borderColor: vencidas.length > 0 ? "#d9534f" : adeudo > 0 ? C.amberLine : C.line }}>
@@ -2560,18 +2560,10 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
         </div>
       </div>
       <div style={tarjeta}>
-        <div style={titulo}>Regalos con mis puntos</div>
+        <div style={titulo}>Mis puntos son dinero</div>
         <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.5 }}>{promoTriplePuntosActiva() ? `Hasta el ${PROMO_TRIPLE_HASTA}: ${PROMO_TRIPLE_PUNTOS} puntos por cada $100 comprando en la carnicería o recogiendo tu pedido. A domicilio, 1 punto por cada $100.` : "Ganas 1 punto por cada $100 que compras, en la carnicería o en línea."}</div>
-        {CANJES.map((g) => {
-          const alcanza = info.puntos >= g.puntos;
-          return (
-            <div key={g.nombre} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, borderTop: `1px solid ${C.line}`, paddingTop: 8, fontSize: 14 }}>
-              <span><b>{g.nombre}</b><br /><span style={{ color: C.muted }}>{g.puntos} puntos</span></span>
-              <span style={{ fontWeight: 800, color: alcanza ? C.green : C.muted, textAlign: "right", whiteSpace: "nowrap" }}>{alcanza ? "Ya te alcanza" : `Te faltan ${g.puntos - info.puntos}`}</span>
-            </div>
-          );
-        })}
-        <div style={{ fontSize: 13, color: C.muted }}>Muy pronto podrás canjearlos desde aquí.</div>
+        <div style={{ fontSize: 14, lineHeight: 1.5 }}>Cada punto vale $1 de descuento en cualquier producto. Pídelo al pagar en la carnicería y autoriza con tu NIP.</div>
+        
       </div>
       <div style={tarjeta}>
         <div style={titulo}>Mi crédito</div>
@@ -2824,7 +2816,7 @@ function Regalos({ customerId, buscar, onVolver, onEntrar }: { customerId: strin
   return (
     <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 14 }}>
       <button onClick={onVolver} style={{ alignSelf: "flex-start", border: 0, background: "none", padding: 0, color: C.primary, fontWeight: 700, cursor: "pointer", minHeight: 32 }}>‹ Promociones</button>
-      <h1 style={{ margin: 0, fontSize: 24, fontWeight: 800 }}>Quiero mi regalo</h1>
+      <h1 style={{ margin: 0, fontSize: 24, fontWeight: 800 }}>Mis puntos</h1>
       <div style={{ background: C.primary, color: "#fff", borderRadius: 16, padding: 16 }}>
         {customerId ? (
           <>
@@ -2839,21 +2831,15 @@ function Regalos({ customerId, buscar, onVolver, onEntrar }: { customerId: strin
         )}
         <div style={{ fontSize: 13, opacity: 0.9, marginTop: 8 }}>{promoTriplePuntosActiva() ? `Hasta el ${PROMO_TRIPLE_HASTA}: ${PROMO_TRIPLE_PUNTOS} puntos por cada $100 en la carnicería o si recoges tu pedido.` : "Ganas 1 punto por cada $100 que compras."}</div>
       </div>
-      {CANJES.map((g) => {
-        const p = buscar(g.producto);
-        const alcanza = puntos !== null && puntos >= g.puntos;
-        return (
-          <div key={g.nombre} style={{ background: C.card, borderRadius: 16, border: `1px solid ${alcanza ? C.green : C.line}`, padding: 12, display: "flex", alignItems: "center", gap: 12 }}>
-            <Foto p={p} size={76} />
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontWeight: 800, fontSize: 16 }}>{g.nombre}</div>
-              <div style={{ fontSize: 22, fontWeight: 900, color: C.primary, lineHeight: 1.2 }}>{g.puntos} <span style={{ fontSize: 14, fontWeight: 700 }}>puntos</span></div>
-              {puntos !== null && <div style={{ fontSize: 13, fontWeight: 700, color: alcanza ? C.green : C.muted }}>{alcanza ? "Ya te alcanza" : `Te faltan ${g.puntos - puntos} puntos`}</div>}
-            </div>
-          </div>
-        );
-      })}
-      <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.5 }}>Muy pronto podrás canjearlos desde aquí. La carne para barbacoa no da puntos. Clientes de mayoreo y compras con descuento juntan 1 punto por cada $200.</div>
+      <div style={{ background: C.card, borderRadius: 16, border: `1px solid ${C.line}`, padding: 14, display: "flex", flexDirection: "column", gap: 8, fontSize: 15, lineHeight: 1.45 }}>
+        <div style={{ fontWeight: 800, fontSize: 17 }}>Cada punto vale $1</div>
+        <div>Úsalos como descuento en cualquier producto, cuando tú quieras.</div>
+        <div><b>1.</b> Al pagar en la carnicería, dile a la cajera que quieres usar tus puntos.</div>
+        <div><b>2.</b> Abre “Mi cuenta” aquí en tu celular.</div>
+        <div><b>3.</b> Autoriza con tu NIP y listo: se descuentan de tu compra.</div>
+        {puntos !== null && puntos > 0 && <div style={{ fontWeight: 800, color: C.green }}>Hoy tienes {dinero(puntos)} para descontar.</div>}
+      </div>
+      <div style={{ fontSize: 13, color: C.muted, lineHeight: 1.5 }}>La carne para barbacoa no da puntos. Clientes de mayoreo y compras con descuento juntan 1 punto por cada $200.</div>
     </div>
   );
 }

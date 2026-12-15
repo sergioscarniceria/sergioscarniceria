@@ -119,7 +119,7 @@ export function CanjePuntosModal({
       resuelto.current = true;
       if (estado === "autorizada") { onAutorizado(); return; }
       setSolicitud(null);
-      setError(estado === "rechazada" ? "El cliente no autorizó el canje." : "Se acabó el tiempo y nadie autorizó el canje. Vuelve a elegir el regalo.");
+      setError(estado === "rechazada" ? "El cliente no autorizó usar sus puntos." : "Se acabó el tiempo y nadie lo autorizó. Vuelve a pedir el descuento de puntos.");
     }, 2000);
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -128,7 +128,7 @@ export function CanjePuntosModal({
   return (
     <div style={overlay}>
       <div style={caja}>
-        <div style={{ fontSize: 22, fontWeight: 900 }}>🎁 Canjear {puntos.toLocaleString("es-MX")} puntos</div>
+        <div style={{ fontSize: 22, fontWeight: 900 }}>⭐ Descontar {puntos.toLocaleString("es-MX")} puntos</div>
         <div style={{ fontWeight: 800, fontSize: 17 }}>{regalo} · {customerName}</div>
         {solicitud && info && (
           <>
@@ -137,7 +137,7 @@ export function CanjePuntosModal({
               {info.tiene_cuenta ? (
                 <>
                   <div style={{ fontWeight: 800, fontSize: 17 }}>Pídele al cliente que abra “Mi cuenta” en su celular</div>
-                  <div style={{ color: C.muted, marginTop: 4 }}>Le aparece el canje para autorizarlo con su NIP{info.tiene_pin ? "" : " (lo crea ahí mismo)"}. Tiene 3 minutos.</div>
+                  <div style={{ color: C.muted, marginTop: 4 }}>Le aparece el descuento para autorizarlo con su NIP{info.tiene_pin ? "" : " (lo crea ahí mismo)"}. Tiene 3 minutos.</div>
                 </>
               ) : (
                 <>
@@ -146,12 +146,12 @@ export function CanjePuntosModal({
                 </>
               )}
             </div>
-            <ClaveAdmin tipo="canje" solicitudId={solicitud} texto="El administrador autoriza este canje con su clave." />
+            <ClaveAdmin tipo="canje" solicitudId={solicitud} texto="El administrador autoriza este descuento de puntos con su clave." />
           </>
         )}
         {!solicitud && !error && <div style={{ textAlign: "center", fontWeight: 700, padding: 12, color: C.muted }}>Pidiendo autorización…</div>}
         {error && <div style={{ color: C.danger, fontWeight: 800 }}>{error}</div>}
-        <button onClick={onClose} style={btn("#fff", C.text)}>{error ? "Cerrar" : "Cancelar canje"}</button>
+        <button onClick={onClose} style={btn("#fff", C.text)}>{error ? "Cerrar" : "Cancelar"}</button>
       </div>
     </div>
   );
