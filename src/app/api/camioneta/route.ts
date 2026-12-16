@@ -33,9 +33,48 @@ export async function POST(request: Request) {
     if (accion === "estado") {
       const [{ data: vehiculos }, { data: abiertos }] = await Promise.all([
         sb.from("vehiculos").select("id, nombre, placas, km_actual, solo_admin").eq("activo", true).order("created_at"),
-        sb.from("vehiculo_viajes").select("id, vehiculo_id, chofer, tipo, motivo, salida_at, km_inicio, pedidos").is("regreso_at", null).eq("anulado", false),
+        sb.from("vehiculo_viajes").select("id, vehiculo_id, chofer, tipo, motivo, salida_at, km_inicio, pedidos, orden_manual, orden_por").is("regreso_at", null).eq("anulado", false),
       ]);
       return NextResponse.json({ success: true, vehiculos: vehiculos || [], abiertos: abiertos || [] });
+    }
+
+    // Rutas que andan fuera, con sus pedidos, para que caja pueda acomodar el orden de entrega
+    if (accion === "rutas_abiertas") {
+      const [{ data: vehiculos }, { data: viajes }] = await Promise.all([
+        sb.from("vehiculos").select("id, nombre"),
+        sb.from("vehiculo_viajes").select("id, vehiculo_id, chofer, salida_at, pedidos, orden_manual, orden_por").eq("tipo", "reparto").is("regreso_at", null).eq("anulado", false).order("salida_at"),
+      ]);
+      const ids = Array.from(new Set((viajes || []).flatMap((v) => (v.pedidos as string[]) || [])));
+      const pedidos: Record<string, unknown>[] = [];
+      for (let i = 0; i < ids.length; i += 200) {
+        const { data } = await sb.from("orders").select("id, customer_name, delivery_address, delivery_lat, delivery_lng, delivery_status, notes, customers(address, delivery_lat, delivery_lng)").in("id", ids.slice(i, i + 200));
+        pedidos.push(...((data as Record<string, unknown>[]) || []));
+      }
+      const nombre = new Map((vehiculos || []).map((v) => [v.id as string, v.nombre as string]));
+      return NextResponse.json({
+        success: true,
+        rutas: (viajes || []).map((v) => ({
+          id: v.id, chofer: v.chofer, camioneta: nombre.get(v.vehiculo_id as string) || "Camioneta", salida_at: v.salida_at,
+          orden_manual: v.orden_manual || null, orden_por: v.orden_por || null,
+          pedidos: ((v.pedidos as string[]) || []).map((id) => pedidos.find((p) => p.id === id)).filter(Boolean).map((p) => {
+            const o = p as { id: string; customer_name: string | null; delivery_address: string | null; delivery_lat: number | null; delivery_lng: number | null; delivery_status: string | null; notes: string | null; customers: { address: string | null; delivery_lat: number | null; delivery_lng: number | null } | { address: string | null; delivery_lat: number | null; delivery_lng: number | null }[] | null };
+            const c = Array.isArray(o.customers) ? o.customers[0] : o.customers;
+            return { id: o.id, cliente: o.customer_name || "Cliente", direccion: o.delivery_address || c?.address || "", lat: o.delivery_lat ?? c?.delivery_lat ?? null, lng: o.delivery_lng ?? c?.delivery_lng ?? null, estado: o.delivery_status || "pendiente", notas: o.notes || "" };
+          }),
+        })),
+      });
+    }
+
+    // Guardar el orden de entrega acomodado a mano (cajera o chofer). Lista vacía = volver al orden sugerido.
+    if (accion === "ruta_orden") {
+      const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const { data: viaje } = await sb.from("vehiculo_viajes").select("id, pedidos, regreso_at, anulado").eq("id", String(body?.viaje_id || "")).maybeSingle();
+      if (!viaje || viaje.anulado || viaje.regreso_at) return err("Esa ruta ya se cerró.");
+      const validos = new Set((viaje.pedidos as string[]) || []);
+      const orden = Array.isArray(body?.orden) ? Array.from(new Set((body.orden as unknown[]).map(String).filter((x) => uuid.test(x) && validos.has(x)))) : [];
+      const { error } = await sb.from("vehiculo_viajes").update({ orden_manual: orden.length ? orden : null, orden_por: orden.length ? (String(body?.quien || "").trim().slice(0, 40) || meta.app_name || "caja") : null }).eq("id", viaje.id);
+      if (error) return err("No se pudo guardar el orden.");
+      return NextResponse.json({ success: true });
     }
 
     if (accion === "salir") {

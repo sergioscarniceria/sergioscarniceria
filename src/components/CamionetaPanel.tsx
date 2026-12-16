@@ -9,7 +9,7 @@ import { getSupabaseClient } from "@/lib/supabase";
 import { ordenarRuta, ubicar, ligaRutaGoogle } from "@/lib/rutaEntrega";
 
 type Vehiculo = { id: string; nombre: string; placas: string | null; km_actual: number | null; solo_admin?: boolean };
-type Abierto = { id: string; vehiculo_id: string; chofer: string; tipo: string; motivo: string | null; salida_at: string; km_inicio: number | null; pedidos?: string[] };
+type Abierto = { id: string; vehiculo_id: string; chofer: string; tipo: string; motivo: string | null; salida_at: string; km_inicio: number | null; pedidos?: string[]; orden_manual?: string[] | null; orden_por?: string | null };
 type PedidoLista = { id: string; cliente: string; direccion: string; enCamino: boolean; repartidor: string };
 type PedidoRuta = { id: string; cliente: string; direccion: string; lat: number | null; lng: number | null; estado: string; telefono: string | null };
 const C = { text: "#3b1c16", muted: "#7a5a52", line: "rgba(92,27,17,0.15)", primary: "#7b2218", green: "#1f7a4d", amber: "#fff4d6", danger: "#b3261e" };
@@ -73,7 +73,7 @@ export default function CamionetaPanel({ chofer, pedidos = [], onSalidaConPedido
   }
   useEffect(() => {
     cargar();
-    const t = setInterval(cargar, 60000);
+    const t = setInterval(cargar, 30000);
     return () => clearInterval(t);
   }, []);
 
@@ -91,7 +91,10 @@ export default function CamionetaPanel({ chofer, pedidos = [], onSalidaConPedido
     const ids = abierto.pedidos || [];
     const lista = ids.map((id) => todos.find((t) => t.id === id)).filter(Boolean) as PedidoRuta[];
     const sugerido = ordenarRuta(lista.map((p) => ({ id: p.id, direccion: p.direccion, lat: p.lat, lng: p.lng })));
-    const orden = ordenManual && ordenManual.length ? [...ordenManual.filter((id) => sugerido.includes(id)), ...sugerido.filter((id) => !ordenManual.includes(id))] : sugerido;
+    // Manda el orden guardado en el sistema (lo pudo acomodar la cajera); si no hay, el de este teléfono
+    const manual = abierto.orden_manual && abierto.orden_manual.length ? abierto.orden_manual : ordenManual;
+    const orden = manual && manual.length ? [...manual.filter((id) => sugerido.includes(id)), ...sugerido.filter((id) => !manual.includes(id))] : sugerido;
+    void ordenManual;
     return orden.map((id) => { const p = lista.find((x) => x.id === id)!; const u = ubicar({ id, direccion: p.direccion, lat: p.lat, lng: p.lng }); return { ...p, poblacion: u.poblacion, exacta: u.exacta }; });
   }, [abierto, todos, ordenManual]);
   function mover(id: string, paso: number) {
@@ -101,6 +104,10 @@ export default function CamionetaPanel({ chofer, pedidos = [], onSalidaConPedido
     [ids[i], ids[j]] = [ids[j], ids[i]];
     setOrdenManual(ids);
     try { localStorage.setItem(claveOrden, JSON.stringify(ids)); } catch { /* sin almacenamiento */ }
+    if (abierto) {
+      setAbiertos((l) => l.map((a) => (a.id === abierto.id ? { ...a, orden_manual: ids, orden_por: chofer || a.chofer } : a)));
+      api({ accion: "ruta_orden", viaje_id: abierto.id, orden: ids, quien: chofer });
+    }
   }
   const hecho = (e: string) => e === "entregado" || e === "no_entregado";
   const faltan = paradas.filter((p) => !hecho(p.estado));
@@ -193,7 +200,9 @@ export default function CamionetaPanel({ chofer, pedidos = [], onSalidaConPedido
             );
           })}
           {faltan.length === 0 && <div style={{ fontWeight: 800, color: C.green }}>¡Ruta terminada! Al llegar a la carnicería toca “Ya regresé”.</div>}
-          <div style={{ fontSize: 12, color: C.muted }}>Orden sugerido según las direcciones; con ↑ ↓ lo puedes cambiar.</div>
+          {abierto.orden_manual && abierto.orden_manual.length > 0 && abierto.orden_por && abierto.orden_por !== chofer.trim()
+            ? <div style={{ fontSize: 13, fontWeight: 800, color: "#8a5a00", background: C.amber, borderRadius: 10, padding: "8px 10px" }}>⚠️ {abierto.orden_por} acomodó el orden de entrega. Sigue este orden.</div>
+            : <div style={{ fontSize: 12, color: C.muted }}>Orden sugerido según las direcciones; con ↑ ↓ lo puedes cambiar.</div>}
         </div>
       )}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
