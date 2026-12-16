@@ -36,6 +36,31 @@ function porCodigoPostal(t: string): Poblacion | null {
   return null;
 }
 
+// Carretera San Juan del Río–Xilitla (la 120): kilómetro aproximado en el que cae cada población
+const KM_120: [number, Poblacion][] = [[0, POB.sjr], [19, POB.tequis], [37, POB.ezequiel], [48, POB.cadereyta]];
+
+/** "km 39+950", "km 47.5": ubica el punto sobre la carretera 120, entre las dos poblaciones que le tocan */
+function porKilometro(t: string): Poblacion | null {
+  const m = t.match(/\bkm\.?\s*(\d{1,2})(?:\s*[.+]\s*(\d{1,3}))?/);
+  if (!m) return null;
+  // Si la dirección habla de otra carretera, el kilómetro no es de la 120
+  // ("carretera a Tequisquiapan km 3" cuenta los kilómetros desde aquí, no es el kilómetro de la 120)
+  if (/\b57\b|mexico-queretaro|amealco|huimilpan|(camino|salida|carretera|rumbo|entrada)\s+(antiguo\s+)?a\s/.test(t)) return null;
+  const kmN = Number(m[1]) + (m[2] ? Number(`0.${m[2]}`) : 0);
+  if (!(kmN >= 0 && kmN <= 55)) return null;
+  for (let i = 0; i < KM_120.length - 1; i++) {
+    const [k0, p0] = KM_120[i];
+    const [k1, p1] = KM_120[i + 1];
+    const ultimo = i === KM_120.length - 2;
+    if (kmN >= k0 && (kmN <= k1 || ultimo)) {
+      const f = Math.min(1.3, (kmN - k0) / (k1 - k0));
+      const cerca = f < 0.5 ? p0 : p1;
+      return { nombre: cerca.nombre, lat: p0.lat + (p1.lat - p0.lat) * f, lng: p0.lng + (p1.lng - p0.lng) * f };
+    }
+  }
+  return null;
+}
+
 /**
  * Reconoce la población en una dirección escrita a mano.
  * Si no se reconoce ninguna, se asume Ezequiel Montes (las direcciones locales casi nunca dicen el pueblo).
@@ -44,11 +69,13 @@ export function detectarPoblacion(direccion: string | null | undefined): { pob: 
   const original = String(direccion || "");
   const cp = porCodigoPostal(original);
   if (cp) return { pob: cp, segura: true };
+  const limpio = original.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const porKm = porKilometro(limpio);
+  if (porKm) return { pob: porKm, segura: true };
   // "camino a Bernal", "salida a Tequisquiapan", "carretera a Amealco": hablan de un rumbo, no del pueblo
-  const t = original
-    .toLowerCase()
-    .normalize("NFD").replace(/[̀-ͯ]/g, "")
-    .replace(/\b(antiguo\s+)?(camino|salida|carretera|rumbo|entrada)\s+(antiguo\s+)?a\s+[a-z]+(\s+(del|de)\s+[a-z]+)?/g, " ");
+  const RUMBO = /\b(antiguo\s+)?(camino|salida|carretera|rumbo|entrada)\s+(antiguo\s+)?a\s+[a-z]+(\s+(del|de)\s+[a-z]+)?/g;
+  const rumbos = limpio.match(RUMBO) || [];
+  const t = limpio.replace(RUMBO, " ");
   const reglas: [Poblacion, RegExp][] = [
     [POB.cadereyta, /cadereyta/],
     [POB.colon, /\bcolon\b(?!ia)/],
@@ -60,6 +87,15 @@ export function detectarPoblacion(direccion: string | null | undefined): { pob: 
     [POB.qro, /queretaro/],
   ];
   for (const [pob, re] of reglas) if (re.test(t)) return { pob, segura: true };
+  // Solo dice el rumbo ("antiguo camino a Bernal"): queda a medio camino entre la carnicería y ese pueblo,
+  // y se agrupa con ese pueblo para que la ruta lo junte con las entregas de allá.
+  for (const r of rumbos) {
+    for (const [pob, re] of reglas) {
+      if (pob !== POB.ezequiel && re.test(r)) {
+        return { pob: { nombre: pob.nombre, lat: (POB.ezequiel.lat + pob.lat) / 2, lng: (POB.ezequiel.lng + pob.lng) / 2 }, segura: true };
+      }
+    }
+  }
   return { pob: POB.ezequiel, segura: false };
 }
 
