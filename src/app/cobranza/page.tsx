@@ -842,6 +842,9 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
       (t) => Number(t.discount_amount || 0) > 0 || Number(t.discount_percent || 0) > 0
     );
     if (yaConDescuento) return "Este ticket ya trae un descuento aplicado. No se permite descuento sobre descuento.";
+    // Regla de Sergio (17 dic 2026): no hay descuento manual a un ticket sin nombre. La cajera elige primero al cliente.
+    const sinNombre = (t: Ticket) => !t.customer_id || String(t.customer_name || "").trim().toUpperCase() === "MOSTRADOR";
+    if (selectedTicket && sinNombre(selectedTicket)) return "Para dar descuento, primero ponle nombre al ticket: toca “Cambiar” junto al cliente y elige quién es. A “MOSTRADOR” no se le puede hacer descuento.";
     if (puntosACanjear > 0) return "Se están canjeando puntos. No se puede combinar con descuento manual.";
     if (ts.length > 0 && discountableSubtotal(ts) <= 0) return "Ningún producto de este ticket admite descuento.";
     return null;
