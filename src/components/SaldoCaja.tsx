@@ -387,7 +387,7 @@ export function PagoSaldoModal({
             <div style={{ background: alcanza ? C.greenSoft : "#fde8e6", borderRadius: 14, padding: 14, textAlign: "center" }}>
               <div style={{ fontSize: 14, fontWeight: 700, color: alcanza ? "#1f5c3b" : C.danger }}>Saldo disponible</div>
               <div style={{ fontSize: 32, fontWeight: 900, color: alcanza ? "#1f5c3b" : C.danger }}>{pesos(info.saldo)}</div>
-              {!alcanza && <div style={{ fontSize: 14, fontWeight: 700, color: C.danger }}>No le alcanza para este ticket. Puede recargar o pagar de otra forma.</div>}
+              {!alcanza && <div style={{ fontSize: 14, fontWeight: 700, color: C.danger }}>No le alcanza para todo el ticket. Cierra esta ventana, entra a 🔀 Pago mixto y pon {pesos(info.saldo)} en “Saldo a favor del cliente”; el resto se cobra en efectivo, tarjeta o transferencia.</div>}
             </div>
             {alcanza && !info.tiene_pin && <div style={{ fontSize: 14, color: "#8a5a00", fontWeight: 700 }}>Este cliente aún no tiene PIN de pagos. Lo puede crear en su celular (Mi cuenta) al autorizar, o autoriza el administrador con su clave.</div>}
             {error && <div style={{ color: C.danger, fontWeight: 700, fontSize: 14 }}>{error}</div>}

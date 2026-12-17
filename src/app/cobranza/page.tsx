@@ -379,6 +379,9 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
   const [mixedEfectivo, setMixedEfectivo] = useState("");
   const [mixedTarjeta, setMixedTarjeta] = useState("");
   const [mixedTransferencia, setMixedTransferencia] = useState("");
+  // Parte del pago mixto que sale del saldo a favor del cliente (la autoriza con su NIP)
+  const [mixedSaldo, setMixedSaldo] = useState("");
+  const [showSaldoMixto, setShowSaldoMixto] = useState(false);
 
   // Reset edit mode cuando cambia el ticket seleccionado
   useEffect(() => {
@@ -914,7 +917,7 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
     setCashReceived("");
     setMixedEfectivo("");
     setMixedTarjeta("");
-    setMixedTransferencia("");
+    setMixedTransferencia(""); setMixedSaldo("");
     setShowMixedPay(false);
     setShowCashCalc(false);
     setEditMode(false);
@@ -1520,7 +1523,8 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
     const mEf = Number(mixedEfectivo || 0);
     const mTa = Number(mixedTarjeta || 0);
     const mTr = Number(mixedTransferencia || 0);
-    const mixedSum = mEf + mTa + mTr;
+    const mSa = Number(mixedSaldo || 0);
+    const mixedSum = mEf + mTa + mTr + mSa;
     const finalTotal = combinedFinalTotal();
 
     // Validar ANTES de tocar los puntos: si los montos no cuadran la cajera
@@ -1546,6 +1550,7 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
     if (mEf > 0) parts.push(`Efectivo $${Math.ceil(mEf)}`);
     if (mTa > 0) parts.push(`Tarjeta $${Math.ceil(mTa)}`);
     if (mTr > 0) parts.push(`Transfer. $${Math.ceil(mTr)}`);
+    if (mSa > 0) parts.push(`Saldo a favor $${moneyRound(mSa)}`);
     const mixedDetail = `Pago mixto: ${parts.join(" + ")}`;
 
     // Marcar tickets como pagados
@@ -1612,6 +1617,8 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
       const tEf = moneyRound(proportion * mEf);
       const tTa = moneyRound(proportion * mTa);
       const tTr = moneyRound(proportion * mTr);
+      // El saldo va completo al ticket principal: es el que autorizó el cliente
+      if (mSa > 0 && ticket.id === selectedTicket.id) movements.push({ type: "venta", source: "cobranza", amount: moneyRound(mSa), rounding_amount: 0, payment_method: "saldo", reference_id: ticket.id, cashier_name: cashierName || null, caja: getCaja() });
       if (tEf > 0) movements.push({ type: "venta", source: "cobranza", amount: tEf, rounding_amount: 0, payment_method: "efectivo", reference_id: ticket.id, cashier_name: cashierName || null, caja: getCaja() });
       if (tTa > 0) movements.push({ type: "venta", source: "cobranza", amount: tTa, rounding_amount: 0, payment_method: "tarjeta", reference_id: ticket.id, cashier_name: cashierName || null, caja: getCaja() });
       if (tTr > 0) movements.push({ type: "venta", source: "cobranza", amount: tTr, rounding_amount: 0, payment_method: "transferencia", reference_id: ticket.id, cashier_name: cashierName || null, caja: getCaja() });
@@ -1735,7 +1742,7 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
     setShowMixedPay(false);
     setMixedEfectivo("");
     setMixedTarjeta("");
-    setMixedTransferencia("");
+    setMixedTransferencia(""); setMixedSaldo("");
     loadData();
   }
 
@@ -3822,7 +3829,7 @@ if (cashError) {
                           const ft = combinedFinalTotal();
                           setMixedEfectivo("");
                           setMixedTarjeta("");
-                          setMixedTransferencia("");
+                          setMixedTransferencia(""); setMixedSaldo("");
                           setShowMixedPay(true);
                         }}
                         style={{ ...secondaryActionButtonStyle, background: "#6b4c9a", color: "white", borderColor: "#6b4c9a" }}
@@ -4146,7 +4153,8 @@ if (cashError) {
                       const mEf = Number(mixedEfectivo || 0);
                       const mTa = Number(mixedTarjeta || 0);
                       const mTr = Number(mixedTransferencia || 0);
-                      const sumMixed = mEf + mTa + mTr;
+                      const mSa = Number(mixedSaldo || 0);
+                      const sumMixed = mEf + mTa + mTr + mSa;
                       const restante = totalCobrar - sumMixed;
                       const isValid = Math.abs(restante) < 1;
 
@@ -4202,6 +4210,16 @@ if (cashError) {
                                   style={{ width: "100%", padding: 12, borderRadius: 12, border: `2px solid ${COLORS.warning}`, boxSizing: "border-box" as const, fontSize: 20, fontWeight: 700, textAlign: "center" as const, outline: "none", color: COLORS.text }}
                                 />
                               </div>
+                              <div>
+                                <div style={{ color: COLORS.muted, fontSize: 13, fontWeight: 700, marginBottom: 4 }}>💰 Saldo a favor del cliente</div>
+                                <input
+                                  type="number" inputMode="decimal" value={mixedSaldo}
+                                  onChange={(e) => setMixedSaldo(e.target.value)}
+                                  placeholder="0"
+                                  style={{ width: "100%", padding: 12, borderRadius: 12, border: "2px solid #1f7a4d", boxSizing: "border-box" as const, fontSize: 20, fontWeight: 700, textAlign: "center" as const, outline: "none" }}
+                                />
+                                <div style={{ color: COLORS.muted, fontSize: 12, marginTop: 4 }}>Pon aquí lo que se paga con su saldo. Lo autoriza con su NIP o el administrador con su clave.</div>
+                              </div>
                             </div>
 
                             {/* Resumen */}
@@ -4224,7 +4242,13 @@ if (cashError) {
 
                             <div style={{ display: "flex", gap: 10 }}>
                               <button
-                                onClick={markTicketPaidMixed}
+                                onClick={() => {
+                                  if (mSa <= 0) { markTicketPaidMixed(); return; }
+                                  if (allSelectedTickets().length > 1) { alert("El saldo a favor solo se puede usar cobrando un ticket a la vez. Quita los tickets agrupados."); return; }
+                                  // Primero autoriza el cliente; el cobro se hace cuando ya autorizó
+                                  setShowMixedPay(false);
+                                  setShowSaldoMixto(true);
+                                }}
                                 disabled={saving || !isValid}
                                 style={{
                                   flex: 1, padding: "14px 16px", borderRadius: 12, border: "none",
@@ -5142,6 +5166,26 @@ if (cashError) {
             regalo={canjePorAutorizar.etiqueta}
             onAutorizado={() => { setRegaloElegido(null); setPuntosACanjear(canjePorAutorizar.puntos); setCanjePorAutorizar(null); setPuntosEscritos(""); }}
             onClose={() => setCanjePorAutorizar(null)}
+          />
+        )}
+        {showSaldoMixto && selectedTicket && Number(mixedSaldo || 0) > 0 && (
+          <PagoSaldoModal
+            clientes={customers}
+            clienteDelTicket={selectedTicket.customer_id && selectedTicket.customer_name !== "MOSTRADOR" ? { id: selectedTicket.customer_id, name: selectedTicket.customer_name || "Cliente" } : null}
+            orderId={selectedTicket.id}
+            monto={moneyRound(Number(mixedSaldo || 0))}
+            cobrar={async () => {
+              const id = selectedTicket.id;
+              await markTicketPaidMixed();
+              // Se confirma contra la base de datos que el ticket quedó cobrado como pago mixto
+              for (let intento = 0; intento < 3; intento++) {
+                const { data, error } = await supabase.from("orders").select("payment_status, payment_method").eq("id", id).maybeSingle();
+                if (!error && data) return data.payment_status === "pagado" && data.payment_method === "mixto" ? "pagado" : "no_pagado";
+                await new Promise((r) => setTimeout(r, 800));
+              }
+              return "desconocido";
+            }}
+            onClose={() => setShowSaldoMixto(false)}
           />
         )}
         {showPagoSaldo && selectedTicket && (
