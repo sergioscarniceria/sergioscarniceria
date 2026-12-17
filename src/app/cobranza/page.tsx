@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { descontarInventarioDeVenta, reponerInventarioDeVenta } from "@/lib/inventory";
-import { itemsSinPesar } from "@/lib/itemSubtotal";
+import { itemsSinPesar, pesoMuyBajo, gramos } from "@/lib/itemSubtotal";
 import { itemSubtotal } from "@/lib/itemSubtotal";
 import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { getSupabaseClient } from "@/lib/supabase";
@@ -694,6 +694,19 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
         piezas: Number(it.quantity || 0),
       }))
     );
+
+    // Candado de peso mínimo: un renglón por kilo con menos de 50 g casi siempre es la báscula vacía
+    const pesoBajo = allSelectedTickets().flatMap((t) =>
+      (t.order_items || []).filter(pesoMuyBajo).map((it) => `• ${it.product || "(sin nombre)"} — ${gramos(it.prepared_kilos ?? it.kilos)} (${ticketFolio(t.id)})`)
+    );
+    if (pesoBajo.length > 0) {
+      alert(
+        "No se puede cobrar este ticket.\n\n" +
+        "Estos productos traen menos de 50 gramos, parece que se pesaron con la báscula vacía:\n\n" + pesoBajo.join("\n") + "\n\n" +
+        "Regresa el ticket con el carnicero para que lo pese de nuevo."
+      );
+      return true;
+    }
 
     if (sinPesar.length === 0) return false;
 

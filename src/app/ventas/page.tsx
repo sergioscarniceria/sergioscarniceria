@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useCallback } from "react";
-import { itemSubtotal } from "@/lib/itemSubtotal";
+import { itemSubtotal, pesoMuyBajo, gramos } from "@/lib/itemSubtotal";
 import { puntosPorBloque, esEntregaADomicilio } from "@/lib/puntos";
 import { getSupabaseClient } from "@/lib/supabase";
 import { resilientQuery } from "@/lib/resilience";
@@ -764,6 +764,13 @@ if (isFixedPieceProduct && !Number.isInteger(Number(kilos))) {
     }
   }
 
+  // Candado de peso mínimo: nada por kilo sale con menos de 50 gramos (lo sin costo no entra)
+  const precioRenglon = Number(product.price || 0) > 0 ? Number(product.price) : Number(product.fixed_piece_price || 0);
+  if (pesoMuyBajo({ kilos: finalKilos, price: precioRenglon, sale_type: "kg" })) {
+    alert(`${scaleConnected ? "La báscula marca" : "Pusiste"} ${gramos(finalKilos)}. No se puede vender menos de 50 gramos: ${scaleConnected ? "pon el producto en la báscula y vuelve a agregarlo" : "revisa el peso"}.`);
+    return;
+  }
+
   setItems((prev) => [
     ...prev,
     {
@@ -794,6 +801,11 @@ if (isFixedPieceProduct && !Number.isInteger(Number(kilos))) {
       return;
     }
     const peso = Number(Number(w).toFixed(3));
+    const renglon = items.find((i) => i.id === id);
+    if (renglon && pesoMuyBajo({ ...renglon, kilos: peso, prepared_kilos: peso })) {
+      alert(`La báscula marca ${gramos(peso)}. No se puede vender menos de 50 gramos: pon el producto en la báscula y vuelve a tocar Pesar.`);
+      return;
+    }
     setItems((prev) => prev.map((item) => (item.id === id ? { ...item, kilos: peso, prepared_kilos: peso, falta_pesar: false } : item)));
     setKilos("");
   }
@@ -905,6 +917,13 @@ async function deliverTicket(id: string) {
         alert(`PESA PRIMERO LOS ARTÍCULOS\n\nFalta pesar:\n${sinPesar.map((i) => `• ${i.product}`).join("\n")}\n\nPon cada producto en la báscula y toca "Pesar" en su renglón. Así el ticket sale con el peso real.`);
         return;
       }
+    }
+
+    // Candado de peso mínimo: nada por kilo sale con menos de 50 gramos
+    const pesoBajo = items.filter((i) => !i.falta_pesar && pesoMuyBajo(i));
+    if (pesoBajo.length > 0) {
+      alert(`PESO DEMASIADO BAJO\n\nEstos productos traen menos de 50 gramos:\n${pesoBajo.map((i) => `• ${i.product} — ${gramos(i.prepared_kilos ?? i.kilos)}`).join("\n")}\n\nParece que la báscula estaba vacía. Quita el renglón y vuelve a pesarlo. No se puede vender menos de 50 gramos.`);
+      return;
     }
 
     setSaving(true);

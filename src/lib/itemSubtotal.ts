@@ -75,3 +75,21 @@ export function itemsSinPesar<T extends ItemCobrable & { product?: string | null
 ): T[] {
   return (items || []).filter(requierePeso);
 }
+
+/**
+ * Candado de peso mínimo (16 dic 2026, pedido por Sergio): nada que se venda por kilo
+ * puede salir con menos de 50 gramos. Un renglón de 4 g casi siempre es la báscula
+ * capturada vacía, y el producto se va sin cobrar.
+ */
+export const PESO_MINIMO_KG = 0.05;
+
+export function pesoMuyBajo(item: ItemCobrable): boolean {
+  if (item.is_fixed_price_piece) return false;
+  // Lo que va sin costo (pellejos, hueso de regalo) no se cobra, así que no entra al candado
+  if (Number(item.price || 0) <= 0) return false;
+  const pesado = Number(item.prepared_kilos ?? 0);
+  const kg = pesado > 0 ? pesado : Number(item.kilos ?? 0);
+  return kg > 0 && kg < PESO_MINIMO_KG;
+}
+
+export const gramos = (kg: unknown) => `${Math.round(Number(kg || 0) * 1000)} g`;
