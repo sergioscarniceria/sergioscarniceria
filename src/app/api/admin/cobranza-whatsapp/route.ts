@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { DIAS_VENCIDO, montoTexto, primerNombre, textoCobranza } from "@/lib/cobranzaTexto";
+import { DIAS_VENCIDO, montoTexto, primerNombre, textoCobranza, textoEstadoCuenta } from "@/lib/cobranzaTexto";
 
 /**
  * POST /api/admin/cobranza-whatsapp — recordatorios de adeudo de crédito por WhatsApp.
@@ -35,11 +35,12 @@ export async function POST(request: Request) {
       .select("customer_id, balance_due, note_date").eq("status", "abierta").gt("balance_due", 0).limit(5000);
     if (errNotas) return NextResponse.json({ error: "No se pudieron leer las cuentas por cobrar." }, { status: 500 });
     const hoy = new Date(hoyMX() + "T12:00:00Z").getTime();
-    const porCliente = new Map<string, { debe: number; desde: string; notas: number }>();
+    const porCliente = new Map<string, { debe: number; desde: string; notas: number; detalle: { fecha: string; saldo: number }[] }>();
     for (const n of notas || []) {
       const id = n.customer_id as string | null;
       if (!id) continue;
-      const a = porCliente.get(id) || { debe: 0, desde: String(n.note_date), notas: 0 };
+      const a = porCliente.get(id) || { debe: 0, desde: String(n.note_date), notas: 0, detalle: [] };
+      a.detalle.push({ fecha: String(n.note_date), saldo: Number(n.balance_due || 0) });
       a.debe += Number(n.balance_due || 0);
       a.notas += 1;
       if (String(n.note_date) < a.desde) a.desde = String(n.note_date);
@@ -65,6 +66,7 @@ export async function POST(request: Request) {
         vencido: dias > DIAS_VENCIDO, baja: tel ? deBaja.has(tel) : false,
         ultimo_aviso: tel ? ultimo.get(tel) || null : null,
         texto: textoCobranza(String(c.name || ""), debe, dias),
+        texto_estado: textoEstadoCuenta(String(c.name || ""), a.detalle),
       };
     }).sort((x, y) => y.debe - x.debe);
 
@@ -75,7 +77,7 @@ export async function POST(request: Request) {
     if (accion === "uno") {
       const c = lista.find((x) => x.id === String(body?.customer_id || ""));
       if (!c) return NextResponse.json({ success: true, debe: 0 });
-      return NextResponse.json({ success: true, debe: c.debe, dias: c.dias, vencido: c.vencido, texto: c.texto });
+      return NextResponse.json({ success: true, debe: c.debe, dias: c.dias, vencido: c.vencido, texto: c.texto, texto_estado: c.texto_estado });
     }
 
     if (accion !== "enviar") {

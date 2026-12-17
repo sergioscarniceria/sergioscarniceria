@@ -10,7 +10,7 @@ import Link from "next/link";
 import { getSupabaseClient } from "@/lib/supabase";
 import { enviarPorWhatsApp, guardarCelularDeCliente } from "@/lib/whatsappEnvio";
 
-type Fila = { id: string; nombre: string; telefono: string; debe: number; notas: number; desde: string; dias: number; vencido: boolean; baja: boolean; ultimo_aviso: { fecha: string; status: string } | null; texto: string };
+type Fila = { id: string; nombre: string; telefono: string; texto_estado?: string; debe: number; notas: number; desde: string; dias: number; vencido: boolean; baja: boolean; ultimo_aviso: { fecha: string; status: string } | null; texto: string };
 const C = { text: "#3b1c16", muted: "#7a5a52", line: "rgba(92,27,17,0.15)", primary: "#7b2218", green: "#1f7a4d", danger: "#b3261e", bg: "#f7f1e8", amber: "#8a5a00" };
 const pesos = (n: number) => `$${Number(n || 0).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -125,11 +125,19 @@ export default function CobranzaWhatsAppPage() {
                     <div style={{ fontWeight: 900, fontSize: 18, color: C.primary, whiteSpace: "nowrap" }}>{pesos(c.debe)}</div>
                   </div>
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    <button onClick={() => enviarPorWhatsApp(c.telefono || null, c.texto, guardarCelularDeCliente(c.id, () => { cargar(false); }))} style={btn(C.green)}>WhatsApp de la carnicería</button>
-                    <button onClick={() => setAbiertos((s) => { const n = new Set(s); if (n.has(c.id)) n.delete(c.id); else n.add(c.id); return n; })} style={btn("#fff", C.text)}>{abiertos.has(c.id) ? "Ocultar mensaje" : "Ver mensaje"}</button>
+                    <button onClick={() => enviarPorWhatsApp(c.telefono || null, c.texto, guardarCelularDeCliente(c.id, () => { cargar(false); }))} style={btn(C.green)}>💬 Recordar adeudo</button>
+                    <button onClick={() => enviarPorWhatsApp(c.telefono || null, c.texto_estado || c.texto, guardarCelularDeCliente(c.id, () => { cargar(false); }))} style={btn("#355c7d")}>📄 Mandar estado de cuenta</button>
+                    <button onClick={() => setAbiertos((s) => { const n = new Set(s); if (n.has(c.id)) n.delete(c.id); else n.add(c.id); return n; })} style={btn("#fff", C.text)}>{abiertos.has(c.id) ? "Ocultar mensajes" : "Ver mensajes"}</button>
                     <Link href={`/cxc/estado-cuenta?customer_id=${c.id}`} style={{ ...btn("#fff", C.text), textDecoration: "none" }}>Estado de cuenta</Link>
                   </div>
-                  {abiertos.has(c.id) && <div style={{ whiteSpace: "pre-wrap", fontSize: 13.5, background: C.bg, borderRadius: 10, padding: 10 }}>{c.texto}</div>}
+                  {abiertos.has(c.id) && (
+                    <>
+                      <div style={{ fontSize: 12, fontWeight: 800, color: C.muted }}>RECORDAR ADEUDO (pide el pago)</div>
+                      <div style={{ whiteSpace: "pre-wrap", fontSize: 13.5, background: C.bg, borderRadius: 10, padding: 10 }}>{c.texto}</div>
+                      <div style={{ fontSize: 12, fontWeight: 800, color: C.muted }}>ESTADO DE CUENTA (solo informa, no cobra)</div>
+                      <div style={{ whiteSpace: "pre-wrap", fontSize: 13.5, background: C.bg, borderRadius: 10, padding: 10 }}>{c.texto_estado}</div>
+                    </>
+                  )}
                 </div>
               );
             })}

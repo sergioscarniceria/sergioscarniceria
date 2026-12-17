@@ -43,3 +43,26 @@ export function textoCobranza(nombre: string, debe: number, dias: number): strin
     .replace(/\n\nEste número es automático y solo manda avisos\. Para aclarar tu cuenta escríbenos al WhatsApp de la carnicería\./, "\n\nCualquier duda de tu cuenta, aquí estamos a tus órdenes.")
     .replace(/avísanos al WhatsApp de la carnicería para aclararlo\. Este número es automático\./, "avísanos por aquí para aclararlo.");
 }
+
+/**
+ * Estado de cuenta informativo para el WhatsApp de la carnicería: muestra lo que debe, nota por nota,
+ * SIN pedir el pago (hay clientes que se molestan si se les cobra; esto solo los mantiene al tanto).
+ */
+export function textoEstadoCuenta(nombre: string, notas: { fecha: string; saldo: number }[]): string {
+  const orden = [...notas].sort((a, b) => a.fecha.localeCompare(b.fecha));
+  const dia = (f: string) => new Date(`${f}T12:00:00`).toLocaleDateString("es-MX", { day: "numeric", month: "short", year: "numeric" });
+  const visibles = orden.slice(0, 15);
+  const renglones = visibles.map((n) => `• ${dia(n.fecha)}: $${montoTexto(n.saldo)}`);
+  if (orden.length > visibles.length) renglones.push(`• y ${orden.length - visibles.length} nota${orden.length - visibles.length === 1 ? "" : "s"} más`);
+  const total = orden.reduce((a, n) => a + Number(n.saldo || 0), 0);
+  const p = primerNombre(nombre);
+  return `Hola${p ? ` ${p}` : ""}, te saluda Sergio's Carnicería 🥩
+
+Te compartimos tu estado de cuenta al día de hoy, para que lo tengas actualizado:
+
+${renglones.join("\n")}
+
+Total: $${montoTexto(total)}
+
+Cualquier duda con tu cuenta, aquí estamos a tus órdenes. ¡Gracias por tu preferencia! 🙌`;
+}
