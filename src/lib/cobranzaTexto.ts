@@ -2,7 +2,7 @@
  * Textos de los recordatorios de cobranza. Los mismos sirven para el WhatsApp de la
  * carnicería (gratis) y son los que se registraron como plantillas en Twilio:
  *   cobranza_recordatorio_v1  → adeudo de hasta 30 días
- *   cobranza_vencido_v1       → adeudo con más de 30 días
+ *   cobranza_vencido_v2       → adeudo con más de 30 días (v1 ofrecía "acordar una forma de pago"; Sergio lo quitó el 17 dic 2026)
  * Variables de la plantilla: {{1}} nombre, {{2}} monto.
  */
 export const DIAS_VENCIDO = 30;
@@ -21,7 +21,7 @@ Tu cuenta de crédito tiene un saldo vencido de \${{2}}, con más de 30 días si
 
 Te pedimos ponerte al corriente esta semana. Puedes pagar en caja, por transferencia o con tarjeta.
 
-Si ya pagaste o necesitas acordar una forma de pago, escríbenos al WhatsApp de la carnicería. Este número es automático.`;
+Si ya pagaste, avísanos al WhatsApp de la carnicería para aclararlo. Este número es automático.`;
 
 export function montoTexto(n: number): string {
   return (Math.round(Number(n || 0) * 100) / 100).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -41,5 +41,5 @@ export function textoCobranza(nombre: string, debe: number, dias: number): strin
     .replace("{{1}}", primerNombre(nombre) || "buen día")
     .replace("{{2}}", montoTexto(debe))
     .replace(/\n\nEste número es automático y solo manda avisos\. Para aclarar tu cuenta escríbenos al WhatsApp de la carnicería\./, "\n\nCualquier duda de tu cuenta, aquí estamos a tus órdenes.")
-    .replace(/escríbenos al WhatsApp de la carnicería\. Este número es automático\./, "escríbenos por aquí.");
+    .replace(/avísanos al WhatsApp de la carnicería para aclararlo\. Este número es automático\./, "avísanos por aquí para aclararlo.");
 }
