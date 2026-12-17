@@ -2799,13 +2799,16 @@ if (cashError) {
     }, 0);
   }, [manualLines]);
 
+  // Regla de Sergio (17 dic 2026): sin cliente elegido no hay descuento en la venta manual
+  const manualConCliente = customerMode === "existente" && Boolean(selectedCustomerId);
   const manualDiscountAmount = useMemo(() => {
+    if (!manualConCliente) return 0;
     if (manualDiscountMode === "none" || !manualDiscountValue) return 0;
     const val = Number(manualDiscountValue || 0);
     if (val <= 0) return 0;
     if (manualDiscountMode === "percent") return Math.min(manualSubtotal, manualSubtotal * (val / 100));
     return Math.min(manualSubtotal, val);
-  }, [manualSubtotal, manualDiscountMode, manualDiscountValue]);
+  }, [manualSubtotal, manualDiscountMode, manualDiscountValue, manualConCliente]);
 
   const manualTotal = useMemo(() => {
     return Math.max(0, manualSubtotal - manualDiscountAmount);
@@ -4715,7 +4718,12 @@ if (cashError) {
                     <b>${money(manualSubtotal)}</b>
                   </div>
 
-                  <div style={{ ...summaryRowStyle, flexDirection: "column", alignItems: "stretch", gap: 8 }}>
+                  {!manualConCliente && (
+                    <div style={{ padding: "10px 12px", borderRadius: 10, fontSize: 13, background: "rgba(166,106,16,0.10)", border: `1px solid ${COLORS.warning}`, color: COLORS.text }}>
+                      🔒 Para dar descuento, primero elige al cliente arriba. A “público general” no se le puede hacer descuento.
+                    </div>
+                  )}
+                  <div style={{ ...summaryRowStyle, flexDirection: "column", alignItems: "stretch", gap: 8, display: manualConCliente ? "flex" : "none" }}>
                     <div style={{ display: "flex", gap: 6 }}>
                       <button
                         onClick={() => { setManualDiscountMode("none"); setManualDiscountValue(""); }}
