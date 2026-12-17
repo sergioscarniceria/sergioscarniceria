@@ -1146,7 +1146,10 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
     let huboCorte = false;
     if (mismoDia && mismaCaja) {
       const { data: cortes, error: errCorte } = await supabase
-        .from("cash_closures").select("id").eq("caja", cajaAqui).gt("created_at", pend.created_at).limit(1);
+        .from("cash_closures").select("id").eq("caja", cajaAqui)
+        // Solo cuenta un corte DE HOY: un cierre de un día anterior registrado después no es corte del turno
+        .eq("closure_date", new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" }))
+        .gt("created_at", pend.created_at).limit(1);
       if (errCorte) { setEntregandoId(null); alert("No se pudo verificar el corte. Intenta de nuevo."); return; }
       huboCorte = (cortes || []).length > 0;
     }
