@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { getSupabaseClient } from "@/lib/supabase";
-import { enviarPorWhatsApp } from "@/lib/whatsappEnvio";
+import { enviarPorWhatsApp, guardarCelularDeCliente } from "@/lib/whatsappEnvio";
 
 type Fila = { id: string; nombre: string; telefono: string; debe: number; notas: number; desde: string; dias: number; vencido: boolean; baja: boolean; ultimo_aviso: { fecha: string; status: string } | null; texto: string };
 const C = { text: "#3b1c16", muted: "#7a5a52", line: "rgba(92,27,17,0.15)", primary: "#7b2218", green: "#1f7a4d", danger: "#b3261e", bg: "#f7f1e8", amber: "#8a5a00" };
@@ -125,7 +125,7 @@ export default function CobranzaWhatsAppPage() {
                     <div style={{ fontWeight: 900, fontSize: 18, color: C.primary, whiteSpace: "nowrap" }}>{pesos(c.debe)}</div>
                   </div>
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    <button onClick={() => enviarPorWhatsApp(c.telefono || null, c.texto)} style={btn(C.green)}>WhatsApp de la carnicería</button>
+                    <button onClick={() => enviarPorWhatsApp(c.telefono || null, c.texto, guardarCelularDeCliente(c.id, () => { cargar(false); }))} style={btn(C.green)}>WhatsApp de la carnicería</button>
                     <button onClick={() => setAbiertos((s) => { const n = new Set(s); if (n.has(c.id)) n.delete(c.id); else n.add(c.id); return n; })} style={btn("#fff", C.text)}>{abiertos.has(c.id) ? "Ocultar mensaje" : "Ver mensaje"}</button>
                     <Link href={`/cxc/estado-cuenta?customer_id=${c.id}`} style={{ ...btn("#fff", C.text), textDecoration: "none" }}>Estado de cuenta</Link>
                   </div>

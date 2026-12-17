@@ -8,7 +8,7 @@ import { exportToExcel } from "@/lib/exportExcel";
 import { getAdminSecret } from "@/lib/admin-secret";
 import CustomerCard from "@/components/CustomerCard";
 import { coincideEnAlguno } from "@/lib/search";
-import { enviarPorWhatsApp } from "@/lib/whatsappEnvio";
+import { enviarPorWhatsApp, guardarCelularDeCliente } from "@/lib/whatsappEnvio";
 
 type Customer = {
   id: string;
@@ -64,7 +64,7 @@ export default function AdminClientesPage() {
       const d = await res.json().catch(() => ({}));
       if (!res.ok || !d?.success) { alert(d?.error || "No se pudo consultar el adeudo."); return; }
       if (!(Number(d.debe) > 0)) { alert(`${c.name} no tiene adeudo de crédito en este momento.`); return; }
-      await enviarPorWhatsApp(c.phone, String(d.texto || ""));
+      await enviarPorWhatsApp(c.phone, String(d.texto || ""), guardarCelularDeCliente(c.id, () => { loadCustomers(); }));
     } catch {
       alert("Sin conexión. Intenta de nuevo.");
     }

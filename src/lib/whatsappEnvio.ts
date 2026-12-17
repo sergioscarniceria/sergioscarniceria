@@ -3,12 +3,34 @@
  * en esta computadora con el mensaje ya escrito; quien atiende solo da "enviar".
  * Sale desde el WhatsApp que esté abierto en el equipo (el de la carnicería).
  */
+import { getSupabaseClient } from "@/lib/supabase";
 export function telMX(t?: string | null): string {
   const d = String(t || "").replace(/\D/g, "");
   return d.length >= 10 ? d.slice(-10) : "";
 }
 
 export const SITIO = "https://sergioscarniceria.com";
+
+/**
+ * Para pasar como `alCapturar`: si el celular se tuvo que pedir al mandar un WhatsApp,
+ * se queda guardado en la ficha del cliente (solo si no tenía uno; nunca se pisa el que ya tiene).
+ * `despues` sirve para refrescar la pantalla con el número nuevo.
+ */
+export function guardarCelularDeCliente(customerId?: string | null, despues?: (tel: string) => void) {
+  return async (tel: string) => {
+    if (!customerId || !tel) return;
+    const sb = getSupabaseClient();
+    const { data } = await sb.from("customers").select("phone").eq("id", customerId).maybeSingle();
+    if (!data) return;
+    if (String(data.phone || "").replace(/\D/g, "")) { if (despues) despues(String(data.phone)); return; }
+    const { data: ok, error } = await sb.from("customers").update({ phone: tel }).eq("id", customerId).select("id");
+    if (error || !ok || ok.length === 0) {
+      window.alert("El mensaje sí se manda, pero el celular NO se pudo guardar en la ficha del cliente. Anótalo y avísale a Sergio.");
+      return;
+    }
+    if (despues) despues(tel);
+  };
+}
 
 const LLAVE_MODO = "wa_modo";
 export type ModoWhatsApp = "app" | "web";

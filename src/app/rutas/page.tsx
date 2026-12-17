@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { getSupabaseClient } from "@/lib/supabase";
-import { enviarPorWhatsApp } from "@/lib/whatsappEnvio";
+import { enviarPorWhatsApp, guardarCelularDeCliente } from "@/lib/whatsappEnvio";
 
 type Pedido = { orden: number; id: string; cliente: string; direccion: string; poblacion: string; estado: string; preparado: boolean; pagado: boolean; repartidor: string | null; telefono: string | null };
 type Cliente = { id: string; nombre: string; telefono: string; direccion: string; poblacion: string; tiene_pedido: boolean; baja: boolean; avisado: boolean };
@@ -132,7 +132,7 @@ export default function RutasPage() {
                           {c.tiene_pedido ? <span style={{ fontSize: 12, fontWeight: 800, color: C.green }}>Ya tiene pedido</span>
                             : c.baja ? <span style={{ fontSize: 12, fontWeight: 800, color: C.muted }}>Pidió no recibir avisos</span>
                             : (
-                              <button onClick={async () => { const ok = await enviarPorWhatsApp(c.telefono, textoInvitacion(c)); if (ok) setYaMandados([...yaMandados, c.id]); }} style={mini(mandado || c.avisado ? "#fff" : "#25D366", mandado || c.avisado ? C.muted : "#fff")}>
+                              <button onClick={async () => { const ok = await enviarPorWhatsApp(c.telefono, textoInvitacion(c), guardarCelularDeCliente(c.id, () => { cargar(); })); if (ok) setYaMandados([...yaMandados, c.id]); }} style={mini(mandado || c.avisado ? "#fff" : "#25D366", mandado || c.avisado ? C.muted : "#fff")}>
                                 {mandado ? "✓ Mandado" : c.avisado ? "Ya avisado · otra vez" : "WhatsApp"}
                               </button>
                             )}
