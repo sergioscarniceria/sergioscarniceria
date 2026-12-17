@@ -119,7 +119,7 @@ const ZONAS: { id: Zona; label: string }[] = [
   { id: "tequisquiapan", label: "A domicilio · Tequisquiapan" },
   { id: "sanjuan", label: "A domicilio · San Juan del Río" },
   { id: "cadereyta", label: "A domicilio · Cadereyta" },
-  { id: "queretaro", label: "A domicilio · Querétaro (martes y jueves)" },
+  { id: "queretaro", label: "A domicilio · Querétaro (solo jueves)" },
 ];
 
 // La ciudad se saca de la dirección que escribe el cliente; solo se pregunta si no viene.
@@ -271,7 +271,8 @@ function planEntrega(zona: Zona): Plan {
   const antesDeAbrir = min < APERTURA;
 
   if (zona === "queretaro") {
-    const esRuta = (d: Date) => d.getDay() === 2 || d.getDay() === 4;
+    // Ruta a Querétaro y El Marqués: solo los jueves (desde el 17 dic 2026), para juntar los pedidos en un solo viaje
+    const esRuta = (d: Date) => d.getDay() === 4;
     let dia = new Date(ahora);
     if (!(esRuta(dia) && min < 12 * 60)) {
       dia = new Date(ahora);
@@ -281,7 +282,7 @@ function planEntrega(zona: Zona): Plan {
     }
     const hoyRuta = fechaISO(dia) === fechaISO(ahora);
     const cuando = hoyRuta ? "hoy" : `el ${DIAS[dia.getDay()]} ${dia.getDate()}`;
-    return { fecha: fechaISO(dia), hoy: hoyRuta, titulo: `Llega ${cuando} entre 12:00 pm y 9:00 pm`, detalle: "Ruta a Querétaro: martes y jueves", tarde: false };
+    return { fecha: fechaISO(dia), hoy: hoyRuta, titulo: `Llega ${cuando} entre 12:00 pm y 9:00 pm`, detalle: "Ruta a Querétaro y El Marqués: solo los jueves", tarde: false };
   }
 
   if (zona === "tequisquiapan" || zona === "sanjuan" || zona === "cadereyta") {
