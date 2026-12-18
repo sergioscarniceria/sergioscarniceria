@@ -77,6 +77,7 @@ export default function CategoriasPage() {
   const [catSeleccionada, setCatSeleccionada] = useState<string | null>(null);
   const [invExpandida, setInvExpandida] = useState<string | null>(null);
   const [detalleInv, setDetalleInv] = useState<DetalleInv[]>([]);
+  const [errorDetalleInv, setErrorDetalleInv] = useState(false);
   const [loadingDetalleInv, setLoadingDetalleInv] = useState(false);
 
   const loadData = useCallback(async () => {
@@ -133,11 +134,13 @@ export default function CategoriasPage() {
       return;
     }
     setInvExpandida(invId);
+    setErrorDetalleInv(false);
     setLoadingDetalleInv(true);
     try {
       const { data, error } = await supabase.rpc("detalle_inversion", { p_inversion_id: invId });
       if (error) {
         console.log("Error:", error);
+        setErrorDetalleInv(true);
         setDetalleInv([]);
       } else {
         setDetalleInv(
@@ -267,7 +270,9 @@ export default function CategoriasPage() {
                           padding: 16, textAlign: "center", color: C.muted, fontSize: 13,
                           background: "white", borderRadius: 10, border: `1px solid ${C.border}`,
                         }}>
-                          Todavía no hay ventas registradas de estos productos
+                          {errorDetalleInv
+                            ? "No se pudo cargar el desglose. Ciérralo y vuelve a abrirlo."
+                            : "Todavía no hay ventas registradas de estos productos"}
                         </div>
                       ) : (
                         <div style={{ display: "grid", gap: 6 }}>
