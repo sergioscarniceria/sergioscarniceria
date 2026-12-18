@@ -73,6 +73,8 @@ type OrderItem = {
   quantity?: number | null;
   is_fixed_price_piece?: boolean | null;
   fixed_piece_price?: number | null;
+  /** La cajera puso el precio a mano: ese renglón ya no lleva descuento */
+  precio_manual?: boolean | null;
 };
 
 type CatalogProduct = {
@@ -802,11 +804,25 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
     return !!p?.is_excluded_from_discount;
   }
 
+  /** Precio de lista del renglón, o null si el producto ya no está en el catálogo */
+  function precioDeLista(item: OrderItem): number | null {
+    const p = catalogProducts.find((cp) => cp.name.toLowerCase() === String(item.product || "").toLowerCase());
+    if (!p) return null;
+    return item.sale_type === "pieza" && item.is_fixed_price_piece ? Number(p.fixed_piece_price || 0) : Number(p.price || 0);
+  }
+
+  /** Regla de Sergio (18 dic 2026): si la cajera pone el precio a mano, ese precio se queda y el renglón ya no recibe descuento. */
+  function esPrecioManual(item: OrderItem): boolean {
+    if (item.precio_manual) return true;
+    const lista = precioDeLista(item);
+    return lista !== null && lista > 0 && Math.abs(Number(item.price || 0) - lista) > 0.01;
+  }
+
   // Subtotal solo de productos que SÍ permiten descuento
   function discountableSubtotal(tickets: Ticket[]): number {
     return tickets.reduce((acc, t) => {
       return acc + (t.order_items || []).reduce((sum, item) => {
-        if (isProductExcludedFromDiscount(item.product)) return sum;
+        if (isProductExcludedFromDiscount(item.product) || item.precio_manual) return sum;
         if (item.sale_type === "pieza" && item.is_fixed_price_piece) {
           return sum + Number(item.quantity || 0) * Number(item.price || 0);
         }
@@ -820,7 +836,7 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
   function excludedSubtotal(tickets: Ticket[]): number {
     return tickets.reduce((acc, t) => {
       return acc + (t.order_items || []).reduce((sum, item) => {
-        if (!isProductExcludedFromDiscount(item.product)) return sum;
+        if (!isProductExcludedFromDiscount(item.product) && !item.precio_manual) return sum;
         if (item.sale_type === "pieza" && item.is_fixed_price_piece) {
           return sum + Number(item.quantity || 0) * Number(item.price || 0);
         }
@@ -1956,11 +1972,13 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
       await supabase.from("order_items").delete().eq("order_id", selectedTicket.id);
 
       // 2. Insertar items editados
-      const newItems = editedItems.map((item) => ({
+      const itemsFinales: OrderItem[] = editedItems.map((item) => ({ ...item, precio_manual: esPrecioManual(item) }));
+      const newItems = itemsFinales.map((item) => ({
         order_id: selectedTicket.id,
         product: item.product,
         kilos: item.kilos,
         price: item.price,
+        precio_manual: Boolean(item.precio_manual),
         prepared_kilos: item.prepared_kilos || null,
         sale_type: item.sale_type || null,
         quantity: item.quantity ?? null,
@@ -1984,6 +2002,15 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
           original_items: originalItems,
         })
         .eq("id", selectedTicket.id);
+
+      // 3b. Si el ticket trae descuento de mayoreo, se recalcula solo sobre los renglones a precio de lista:
+      // lo que lleva precio manual (o no admite descuento) se queda tal cual.
+      const pctMayoreo = Number(selectedTicket.discount_percent || 0);
+      let descuentoNuevo = Number(selectedTicket.discount_amount || 0);
+      if (pctMayoreo > 0) {
+        descuentoNuevo = moneyRound(discountableSubtotal([{ ...selectedTicket, order_items: itemsFinales }]) * (pctMayoreo / 100));
+        await supabase.from("orders").update({ discount_amount: descuentoNuevo }).eq("id", selectedTicket.id);
+      }
 
       // 4. Registrar en audit_log
       logAudit({
@@ -2015,14 +2042,18 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
       // 5. Actualizar estado local
       const updatedTicket: Ticket = {
         ...selectedTicket,
-        order_items: editedItems,
+        order_items: itemsFinales,
+        discount_amount: descuentoNuevo,
       };
       setSelectedTicket(updatedTicket);
       setEditMode(false);
       setEditedItems([]);
       await loadData();
 
-      alert("Ticket actualizado correctamente");
+      const manuales = itemsFinales.filter((i) => i.precio_manual).map((i) => i.product);
+      alert(manuales.length > 0
+        ? `Ticket actualizado.\n\nCon precio manual (sin descuento): ${Array.from(new Set(manuales)).join(", ")}.`
+        : "Ticket actualizado correctamente");
     } catch (err) {
       alert("Error al guardar: " + String(err));
     } finally {
