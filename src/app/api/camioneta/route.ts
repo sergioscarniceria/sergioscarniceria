@@ -265,11 +265,33 @@ export async function POST(request: Request) {
         return {
           id: v.id, chofer: v.chofer, tipo: v.tipo, motivo: v.motivo, salida_at: v.salida_at, regreso_at: v.regreso_at,
           km: r2(km), horas: r2(horas), regreso_tarde: regresoTarde, gas, sueldo, total, pedidos: pedidos.length,
+          vehiculo_id: v.vehiculo_id as string, km_inicio: Number(v.km_inicio || 0), km_fin: Number(v.km_fin || 0), minutos: Math.round(horasReloj * 60),
+          alertas: [] as string[],
           destinos: Array.from(new Set(pedidos.map((p) => p.destino))),
           por_pedido: total !== null && pedidos.length > 0 ? r2(total / pedidos.length) : null,
           clientes: pedidos.map((p) => p.cliente).slice(0, 30),
         };
       });
+
+      // ── Brincos de kilometraje: cosas que no cuadran y hay que preguntarle al chofer ──
+      for (const vehId of Array.from(new Set(filas.map((f) => f.vehiculo_id)))) {
+        const suyos = filas.filter((f) => f.vehiculo_id === vehId).sort((a, b) => ((a.salida_at as string) < (b.salida_at as string) ? -1 : 1));
+        suyos.forEach((f, i) => {
+          const antes = i > 0 ? suyos[i - 1] : null;
+          if (antes) {
+            const hueco = f.km_inicio - antes.km_fin;
+            if (hueco > 3) f.alertas.push(`Entre el viaje anterior y este la camioneta se movió ${hueco.toLocaleString("es-MX")} km sin registrar`);
+            if (hueco < -3) f.alertas.push(`Salió con ${Math.abs(hueco).toLocaleString("es-MX")} km menos de los que traía al regresar el viaje anterior`);
+          }
+          if (f.km_fin < f.km_inicio) f.alertas.push("Regresó con menos kilometraje del que salió");
+          if (f.km > 5 && f.minutos < 5) f.alertas.push(`${f.km.toLocaleString("es-MX")} km registrados en menos de 5 minutos: se anotó después de hacerlo, no al salir`);
+          else if (!f.regreso_tarde && f.minutos >= 5 && f.km / (f.minutos / 60) > 100) f.alertas.push(`${f.km.toLocaleString("es-MX")} km en ${f.minutos} min: va a más de 100 km/h, el kilometraje o la hora están mal`);
+          if (f.regreso_tarde) f.alertas.push("El regreso se marcó muchas horas después");
+          if (f.tipo === "reparto" && f.km > 5 && f.pedidos === 0) f.alertas.push(`${f.km.toLocaleString("es-MX")} km de reparto sin ningún pedido ligado`);
+          if (f.tipo === "reparto" && f.pedidos > 0 && f.km === 0) f.alertas.push("Llevó pedidos pero el kilometraje no se movió");
+          if (f.km > 250) f.alertas.push(`Viaje de ${f.km.toLocaleString("es-MX")} km: revisar que el kilometraje esté bien escrito`);
+        });
+      }
 
       // ── Costeo por pedido: a cada pedido le toca su parte del viaje, contra lo que se le vendió ──
       const idsPedidos = Array.from(new Set(Array.from(pedidosPorViaje.values()).flatMap((ps) => ps.map((p) => p.id))));

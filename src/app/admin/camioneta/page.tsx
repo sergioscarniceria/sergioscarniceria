@@ -5,7 +5,7 @@ import Link from "next/link";
 import { getSupabaseClient } from "@/lib/supabase";
 
 type Vehiculo = { id: string; nombre: string; placas: string | null; km_actual: number | null; costoKm?: number | null; kmPorLitro?: number | null; cargas?: number };
-type Viaje = { id: string; chofer: string; tipo: string; motivo: string | null; salida_at: string; regreso_at: string; km: number; horas: number; regreso_tarde?: boolean; gas: number | null; sueldo: number; total: number | null; pedidos: number; destinos: string[]; por_pedido: number | null; clientes: string[] };
+type Viaje = { id: string; chofer: string; tipo: string; motivo: string | null; salida_at: string; regreso_at: string; km: number; horas: number; regreso_tarde?: boolean; km_inicio?: number; km_fin?: number; alertas?: string[]; gas: number | null; sueldo: number; total: number | null; pedidos: number; destinos: string[]; por_pedido: number | null; clientes: string[] };
 type Tipo = { tipo: string; viajes: number; km: number; horas: number; gas: number; sueldo: number; pedidos: number };
 type Destino = { destino: string; viajes: number; pedidos: number; costo: number; por_pedido: number };
 type Carga = { id: string; chofer: string; monto: number; litros: number | null; km: number; created_at: string };
@@ -26,6 +26,7 @@ export default function AdminCamionetaPage() {
   const [desde, setDesde] = useState("");
   const [hasta, setHasta] = useState("");
   const [orden, setOrden] = useState<"caro" | "eficiente" | "fecha">("caro");
+  const [filtroViajes, setFiltroViajes] = useState<"todos" | "reparto" | "negocio" | "personal" | "brincos">("todos");
 
   async function api(body: Record<string, unknown>) {
     const { data: ses } = await getSupabaseClient().auth.getSession();
@@ -51,6 +52,9 @@ export default function AdminCamionetaPage() {
   const masEficiente = costeo.filter((c) => c.pct !== null).sort((a, b) => (a.pct as number) - (b.pct as number))[0] || null;
   const ventaCosteo = costeo.reduce((a, c) => a + c.venta, 0);
   const costoCosteo = costeo.reduce((a, c) => a + c.costo, 0);
+  const conBrinco = (d?.viajes || []).filter((v) => (v.alertas || []).length > 0).length;
+  const cuenta = (t: string) => (d?.viajes || []).filter((v) => v.tipo === t).length;
+  const viajesFiltrados = (d?.viajes || []).filter((v) => filtroViajes === "todos" ? true : filtroViajes === "brincos" ? (v.alertas || []).length > 0 : v.tipo === filtroViajes);
   const COLOR_NIVEL = { bien: "#1f7a4d", regular: "#a66a10", mal: "#b3261e" } as const;
   const TXT_NIVEL = { bien: "Conviene", regular: "Regular", mal: "No conviene" } as const;
 
@@ -176,9 +180,21 @@ export default function AdminCamionetaPage() {
             )}
 
             <div style={tarjeta}>
-              <div style={{ fontWeight: 800, fontSize: 17 }}>Viajes ({d.viajes.length})</div>
-              {d.viajes.length === 0 && <div style={{ color: C.muted }}>Todavía no hay viajes registrados.</div>}
-              {d.viajes.map((v) => (
+              <div style={{ fontWeight: 800, fontSize: 17 }}>Viajes ({viajesFiltrados.length})</div>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button onClick={() => setFiltroViajes("todos")} style={chip(filtroViajes === "todos")}>Todos</button>
+                <button onClick={() => setFiltroViajes("reparto")} style={chip(filtroViajes === "reparto")}>🥩 Repartos ({cuenta("reparto")})</button>
+                <button onClick={() => setFiltroViajes("negocio")} style={chip(filtroViajes === "negocio")}>🏪 Vueltas del negocio ({cuenta("negocio")})</button>
+                <button onClick={() => setFiltroViajes("personal")} style={chip(filtroViajes === "personal")}>🧺 Mandados ajenos ({cuenta("personal")})</button>
+                <button onClick={() => setFiltroViajes("brincos")} style={{ ...chip(filtroViajes === "brincos"), ...(filtroViajes !== "brincos" && conBrinco > 0 ? { color: C.danger, borderColor: C.danger } : {}) }}>⚠️ Brincos que no coinciden ({conBrinco})</button>
+              </div>
+              {filtroViajes !== "todos" && viajesFiltrados.length > 0 && (
+                <div style={{ fontSize: 13, color: C.muted }}>
+                  {viajesFiltrados.reduce((a, v) => a + v.km, 0).toLocaleString("es-MX")} km · {viajesFiltrados.reduce((a, v) => a + v.horas, 0).toFixed(1)} h · costo {pesos(viajesFiltrados.reduce((a, v) => a + (v.total || 0), 0))}
+                </div>
+              )}
+              {viajesFiltrados.length === 0 && <div style={{ color: C.muted }}>{filtroViajes === "brincos" ? "Todo coincide: no hay brincos en estas fechas." : "No hay viajes de este tipo en estas fechas."}</div>}
+              {viajesFiltrados.map((v) => (
                 <div key={v.id} style={{ borderTop: `1px solid ${C.line}`, paddingTop: 10, display: "grid", gap: 4 }}>
                   <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
                     <div>
@@ -195,6 +211,12 @@ export default function AdminCamionetaPage() {
                     {v.pedidos > 0 && <button onClick={() => setAbierto(abierto === v.id ? "" : v.id)} style={mini}>{abierto === v.id ? "Ocultar" : "Ver pedidos"}</button>}
                     <button onClick={() => anular("viaje", v.id)} style={{ ...mini, color: C.danger }}>Borrar</button>
                   </div>
+                  {(v.alertas || []).length > 0 && (
+                    <div style={{ fontSize: 13, color: C.danger, fontWeight: 700, background: "rgba(179,38,30,0.07)", borderRadius: 10, padding: "6px 10px" }}>
+                      {(v.alertas || []).filter(Boolean).map((a, i) => <div key={i}>⚠️ {a}</div>)}
+                      <div style={{ color: C.muted, fontWeight: 600 }}>Salió con {Number(v.km_inicio || 0).toLocaleString("es-MX")} km · regresó con {Number(v.km_fin || 0).toLocaleString("es-MX")} km</div>
+                    </div>
+                  )}
                   {abierto === v.id && <div style={{ fontSize: 13, color: C.muted }}>{v.clientes.join(" · ")}</div>}
                 </div>
               ))}
