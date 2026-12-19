@@ -1,5 +1,6 @@
 "use client";
 
+import { pctConTope } from "@/lib/topeDescuento";
 import Link from "next/link";
 import { descontarInventarioDeVenta, reponerInventarioDeVenta } from "@/lib/inventory";
 import { itemsSinPesar, pesoMuyBajo, gramos } from "@/lib/itemSubtotal";
@@ -84,6 +85,7 @@ type CatalogProduct = {
   category: string | null;
   fixed_piece_price?: number | null;
   is_excluded_from_discount?: boolean | null;
+  max_discount_percent?: number | null;
   is_active?: boolean | null;
 };
 
@@ -628,7 +630,7 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
         "cobranza_customers"
       ),
       resilientQuery(
-        () => supabase.from("products").select("id, name, price, category, fixed_piece_price, is_excluded_from_discount, is_active").order("name", { ascending: true }),
+        () => supabase.from("products").select("id, name, price, category, fixed_piece_price, is_excluded_from_discount, max_discount_percent, is_active").order("name", { ascending: true }),
         "cobranza_products"
       ),
     ]);
@@ -832,6 +834,25 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
     }, 0);
   }
 
+  /** Tope de descuento del producto (ej. filete 10%), o null si no tiene */
+  function topeDescuentoDe(productName: string): number | null {
+    const p = catalogProducts.find((cp) => cp.name.toLowerCase() === String(productName || "").toLowerCase());
+    return p?.max_discount_percent === null || p?.max_discount_percent === undefined ? null : Number(p.max_discount_percent);
+  }
+
+  /** Descuento de un porcentaje sobre lo que sí admite descuento, respetando el tope de cada producto */
+  function descuentoPorcentual(tickets: Ticket[], pct: number): number {
+    return tickets.reduce((acc, t) => {
+      return acc + (t.order_items || []).reduce((sum, item) => {
+        if (isProductExcludedFromDiscount(item.product) || item.precio_manual) return sum;
+        const linea = item.sale_type === "pieza" && item.is_fixed_price_piece
+          ? Number(item.quantity || 0) * Number(item.price || 0)
+          : Number(item.prepared_kilos || item.kilos || 0) * Number(item.price || 0);
+        return sum + linea * (pctConTope(pct, topeDescuentoDe(item.product)) / 100);
+      }, 0);
+    }, 0);
+  }
+
   // Subtotal de productos EXCLUIDOS de descuento
   function excludedSubtotal(tickets: Ticket[]): number {
     return tickets.reduce((acc, t) => {
@@ -874,8 +895,9 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
     // Solo aplicar descuento sobre la parte descontable
     const discountable = discountableSubtotal(allSelectedTickets());
     if (discountable <= 0) return 0;
-    if (discountMode === "percent") return Math.min(discountable, discountable * (val / 100));
-    return Math.min(discountable, val); // amount mode
+    if (discountMode === "percent") return Math.min(discountable, descuentoPorcentual(allSelectedTickets(), val));
+    // En pesos: tampoco puede pasar del tope de cada producto (ej. filete 10%)
+    return Math.min(descuentoPorcentual(allSelectedTickets(), 100), val);
   }
 
   function ticketFinalTotal(ticket: Ticket | null): number {
@@ -2008,7 +2030,7 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
       const pctMayoreo = Number(selectedTicket.discount_percent || 0);
       let descuentoNuevo = Number(selectedTicket.discount_amount || 0);
       if (pctMayoreo > 0) {
-        descuentoNuevo = moneyRound(discountableSubtotal([{ ...selectedTicket, order_items: itemsFinales }]) * (pctMayoreo / 100));
+        descuentoNuevo = moneyRound(descuentoPorcentual([{ ...selectedTicket, order_items: itemsFinales }], pctMayoreo));
         await supabase.from("orders").update({ discount_amount: descuentoNuevo }).eq("id", selectedTicket.id);
       }
 
@@ -2840,9 +2862,15 @@ if (cashError) {
     if (manualDiscountMode === "none" || !manualDiscountValue) return 0;
     const val = Number(manualDiscountValue || 0);
     if (val <= 0) return 0;
-    if (manualDiscountMode === "percent") return Math.min(manualSubtotal, manualSubtotal * (val / 100));
-    return Math.min(manualSubtotal, val);
-  }, [manualSubtotal, manualDiscountMode, manualDiscountValue, manualConCliente]);
+    // Respeta el tope de cada producto (ej. filete 10%)
+    const conTope = (pct: number) => manualLines.reduce((acc, line) => {
+      const p = catalogProducts.find((cp) => cp.name.toLowerCase() === String(line.product || "").toLowerCase());
+      const tope = p?.max_discount_percent === null || p?.max_discount_percent === undefined ? null : Number(p.max_discount_percent);
+      return acc + Number(line.kilos || 0) * Number(line.price || 0) * (pctConTope(pct, tope) / 100);
+    }, 0);
+    if (manualDiscountMode === "percent") return Math.min(manualSubtotal, conTope(val));
+    return Math.min(conTope(100), val);
+  }, [manualSubtotal, manualDiscountMode, manualDiscountValue, manualConCliente, manualLines, catalogProducts]);
 
   const manualTotal = useMemo(() => {
     return Math.max(0, manualSubtotal - manualDiscountAmount);
@@ -3631,6 +3659,16 @@ if (cashError) {
                           Hay ${money(excludedSubtotal(allSelectedTickets()))} en productos sin descuento; el descuento solo aplica al resto.
                         </div>
                       )}
+                      {(() => {
+                        const conTope = Array.from(new Set(allSelectedTickets().flatMap((t) => (t.order_items || [])
+                          .filter((i) => topeDescuentoDe(i.product) !== null && !isProductExcludedFromDiscount(i.product) && !i.precio_manual)
+                          .map((i) => `${i.product} (máx. ${topeDescuentoDe(i.product)}%)`))));
+                        return conTope.length > 0 ? (
+                          <div style={{ fontSize: 12, color: COLORS.muted, marginBottom: 8 }}>
+                            🔒 Descuento limitado en: {conTope.join(", ")}.
+                          </div>
+                        ) : null;
+                      })()}
 
                       <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
                         <button

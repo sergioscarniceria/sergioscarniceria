@@ -1,5 +1,6 @@
 "use client";
 
+import { mapaTopes, topeDe, pctConTope } from "@/lib/topeDescuento";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { getSupabaseClient } from "@/lib/supabase";
@@ -64,6 +65,7 @@ type Product = {
   price: number;
   is_active?: boolean;
   is_excluded_from_discount?: boolean;
+  max_discount_percent?: number | null;
   category?: string | null;
   fixed_piece_price?: number | null;
   is_fixed_price_by_piece?: boolean | null;
@@ -78,6 +80,7 @@ type CartItem = {
   quantity: number;
   is_fixed_price_piece?: boolean | null;
   is_excluded_from_discount?: boolean;
+  max_discount_percent?: number | null;
 };
 
 const COLORS = {
@@ -199,7 +202,7 @@ export default function NuevoPedidoPage() {
     const basePrice = Number(product.price || 0);
 
     if (isMayoreo && customerDiscount > 0 && !product.is_excluded_from_discount) {
-      return Number((basePrice * (1 - customerDiscount / 100)).toFixed(2));
+      return Number((basePrice * (1 - pctConTope(customerDiscount, product.max_discount_percent) / 100)).toFixed(2));
     }
 
     return basePrice;
@@ -284,6 +287,7 @@ export default function NuevoPedidoPage() {
         quantity,
         is_fixed_price_piece: true,
         is_excluded_from_discount: Boolean(product.is_excluded_from_discount),
+        max_discount_percent: product.max_discount_percent ?? null,
       },
     ]);
   }
@@ -327,6 +331,7 @@ export default function NuevoPedidoPage() {
           quantity,
           is_fixed_price_piece: precioFijoPorPieza,
           is_excluded_from_discount: Boolean(product.is_excluded_from_discount),
+          max_discount_percent: product.max_discount_percent ?? null,
         },
       ]);
 
@@ -369,6 +374,7 @@ export default function NuevoPedidoPage() {
         kilos,
         quantity: 0,
         is_excluded_from_discount: Boolean(product.is_excluded_from_discount),
+        max_discount_percent: product.max_discount_percent ?? null,
       },
     ]);
   }
@@ -432,7 +438,7 @@ export default function NuevoPedidoPage() {
       } else {
         lineTotal = Number(item.price || 0) * Number(item.kilos || 0);
       }
-      return acc + lineTotal * (customerDiscount / 100);
+      return acc + lineTotal * (pctConTope(customerDiscount, item.max_discount_percent) / 100);
     }, 0);
   }
 
@@ -510,11 +516,12 @@ export default function NuevoPedidoPage() {
       const productNames = Array.from(new Set(cart.map((i) => i.name).filter(Boolean)));
       const { data: freshProducts } = await supabase
         .from("products")
-        .select("name, is_excluded_from_discount")
+        .select("name, is_excluded_from_discount, max_discount_percent")
         .in("name", productNames);
       const excludedMap = new Map<string, boolean>(
         (freshProducts || []).map((p: { name: string; is_excluded_from_discount: boolean | null }) => [p.name, !!p.is_excluded_from_discount])
       );
+      const topes = mapaTopes(freshProducts);
       discountAmt = cart.reduce((acc, item) => {
         if (excludedMap.get(item.name)) return acc;
         let lineTotal = 0;
@@ -523,7 +530,7 @@ export default function NuevoPedidoPage() {
         } else {
           lineTotal = Number(item.price || 0) * Number(item.kilos || 0);
         }
-        return acc + lineTotal * (customerDiscount / 100);
+        return acc + lineTotal * (pctConTope(customerDiscount, topeDe(topes, item.name)) / 100);
       }, 0);
     }
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { mapaTopes, topeDe, pctConTope } from "@/lib/topeDescuento";
 import { useEffect, useMemo, useState, useCallback } from "react";
 import { itemSubtotal, pesoMuyBajo, gramos } from "@/lib/itemSubtotal";
 import { puntosPorBloque, esEntregaADomicilio } from "@/lib/puntos";
@@ -22,6 +23,7 @@ type Item = {
   quantity?: number | null;
   is_fixed_price_piece?: boolean;
   is_excluded_from_discount?: boolean;
+  max_discount_percent?: number | null;
   // Pedido jalado (teléfono / tienda en línea) que todavía no se pesa en mostrador
   falta_pesar?: boolean;
   kilos_pedidos?: number;
@@ -34,6 +36,7 @@ type Product = {
   category: string | null;
   fixed_piece_price?: number | null;
   is_excluded_from_discount?: boolean;
+  max_discount_percent?: number | null;
   availability?: "siempre" | "sobre_pedido" | null;
   agotado_fecha?: string | null;
 };
@@ -382,7 +385,7 @@ const [scaleConnected, setScaleConnected] = useState<boolean>(false);
       () =>
         supabase
           .from("products")
-          .select("id, name, price, category, fixed_piece_price, is_excluded_from_discount, is_excluded_from_points, availability, agotado_fecha")
+          .select("id, name, price, category, fixed_piece_price, is_excluded_from_discount, max_discount_percent, is_excluded_from_points, availability, agotado_fecha")
           .eq("is_active", true)
           .order("category", { ascending: true })
           .order("name", { ascending: true }),
@@ -736,6 +739,7 @@ if (isFixedPieceProduct && !Number.isInteger(Number(kilos))) {
         quantity: cleanQuantity,
         is_fixed_price_piece: true,
         is_excluded_from_discount: Boolean(product.is_excluded_from_discount),
+        max_discount_percent: product.max_discount_percent ?? null,
       },
     ]);
 
@@ -782,6 +786,7 @@ if (isFixedPieceProduct && !Number.isInteger(Number(kilos))) {
       quantity: null,
       is_fixed_price_piece: false,
       is_excluded_from_discount: Boolean(product.is_excluded_from_discount),
+      max_discount_percent: product.max_discount_percent ?? null,
     },
   ]);
 
@@ -983,11 +988,12 @@ if (pulledOrderId) {
       const productNames = Array.from(new Set(items.map((i) => i.product).filter(Boolean)));
       const { data: freshProducts } = await supabase
         .from("products")
-        .select("name, is_excluded_from_discount")
+        .select("name, is_excluded_from_discount, max_discount_percent")
         .in("name", productNames);
       const excludedMap = new Map<string, boolean>(
         (freshProducts || []).map((p: { name: string; is_excluded_from_discount: boolean | null }) => [p.name, !!p.is_excluded_from_discount])
       );
+      const topes = mapaTopes(freshProducts);
       pulledDiscountAmount = items.reduce((acc, item) => {
         if (excludedMap.get(item.product)) return acc;
         let lineTotal = 0;
@@ -996,7 +1002,7 @@ if (pulledOrderId) {
         } else {
           lineTotal = itemSubtotal(item);
         }
-        return acc + lineTotal * (pct / 100);
+        return acc + lineTotal * (pctConTope(pct, topeDe(topes, item.product)) / 100);
       }, 0);
     }
   }
@@ -1005,11 +1011,12 @@ if (pulledOrderId) {
     const productNames2 = Array.from(new Set(items.map((i) => i.product).filter(Boolean)));
     const { data: freshProducts2 } = await supabase
       .from("products")
-      .select("name, is_excluded_from_discount")
+      .select("name, is_excluded_from_discount, max_discount_percent")
       .in("name", productNames2);
     const excludedMap2 = new Map<string, boolean>(
       (freshProducts2 || []).map((p: { name: string; is_excluded_from_discount: boolean | null }) => [p.name, !!p.is_excluded_from_discount])
     );
+      const topes2 = mapaTopes(freshProducts2);
     pulledDiscountAmount = items.reduce((acc, item) => {
       if (excludedMap2.get(item.product)) return acc;
       let lineTotal = 0;
@@ -1018,7 +1025,7 @@ if (pulledOrderId) {
       } else {
         lineTotal = itemSubtotal(item);
       }
-      return acc + lineTotal * (pulledDiscount / 100);
+      return acc + lineTotal * (pctConTope(pulledDiscount, topeDe(topes2, item.product)) / 100);
     }, 0);
   }
 
@@ -1078,11 +1085,12 @@ if (pulledOrderId) {
     const productNamesN = Array.from(new Set(items.map((i) => i.product).filter(Boolean)));
     const { data: freshProductsN } = await supabase
       .from("products")
-      .select("name, is_excluded_from_discount")
+      .select("name, is_excluded_from_discount, max_discount_percent")
       .in("name", productNamesN);
     const excludedMapN = new Map<string, boolean>(
       (freshProductsN || []).map((p: { name: string; is_excluded_from_discount: boolean | null }) => [p.name, !!p.is_excluded_from_discount])
     );
+      const topesN = mapaTopes(freshProductsN);
     appliedDiscountAmount = items.reduce((acc, item) => {
       if (excludedMapN.get(item.product)) return acc;
       let lineTotal = 0;
@@ -1091,7 +1099,7 @@ if (pulledOrderId) {
       } else {
         lineTotal = itemSubtotal(item);
       }
-      return acc + lineTotal * (appliedDiscount / 100);
+      return acc + lineTotal * (pctConTope(appliedDiscount, topeDe(topesN, item.product)) / 100);
     }, 0);
   }
 
@@ -1283,7 +1291,7 @@ await loadTickets();
       } else {
         lineTotal = itemSubtotal(item);
       }
-      return acc + lineTotal * (mayoreoDiscount / 100);
+      return acc + lineTotal * (pctConTope(mayoreoDiscount, item.max_discount_percent) / 100);
     }, 0);
   }, [items, selectedCustomerIsMayoreo, mayoreoDiscount]);
 

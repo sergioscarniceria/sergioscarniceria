@@ -1,5 +1,6 @@
 "use client";
 
+import { mapaTopes, topeDe, pctConTope } from "@/lib/topeDescuento";
 import Link from "next/link";
 import { descontarInventarioDeVenta } from "@/lib/inventory";
 import { useEffect, useMemo, useState } from "react";
@@ -375,15 +376,16 @@ const [editNuevoProd, setEditNuevoProd] = useState("");
       if (editFecha && editFecha !== normalizeDateOnly(editOrder.delivery_date)) cambiosOrden.delivery_date = editFecha;
       if (pct > 0) {
         const nombres = Array.from(new Set(vivas.map((l) => l.product)));
-        const { data: prods } = await supabase.from("products").select("name, is_excluded_from_discount").in("name", nombres);
+        const { data: prods } = await supabase.from("products").select("name, is_excluded_from_discount, max_discount_percent").in("name", nombres);
+        const topes = mapaTopes(prods as { name: string; max_discount_percent: number | null }[]);
         const excl = new Set(((prods as { name: string; is_excluded_from_discount: boolean | null }[]) || []).filter((x) => x.is_excluded_from_discount).map((x) => x.name));
         const base = vivas.reduce((a, l) => {
           if (excl.has(l.product)) return a;
           // Por pieza sin precio fijo todavía no tiene peso: no entra al descuento hasta pesarse
           if (l.sale_type === "pieza" && !l.is_fixed_price_piece) return a;
-          return a + Number(l.cant) * l.price;
+          return a + Number(l.cant) * l.price * (pctConTope(pct, topeDe(topes, l.product)) / 100);
         }, 0);
-        cambiosOrden.discount_amount = Number((base * (pct / 100)).toFixed(2));
+        cambiosOrden.discount_amount = Number(base.toFixed(2));
       }
       const { error: errOrden } = await supabase.from("orders").update(cambiosOrden).eq("id", editOrder.id);
       if (errOrden) throw errOrden;
