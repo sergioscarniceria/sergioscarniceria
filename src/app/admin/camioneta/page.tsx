@@ -5,7 +5,7 @@ import Link from "next/link";
 import { getSupabaseClient } from "@/lib/supabase";
 
 type Vehiculo = { id: string; nombre: string; placas: string | null; km_actual: number | null; costoKm?: number | null; kmPorLitro?: number | null; cargas?: number };
-type Viaje = { id: string; chofer: string; tipo: string; motivo: string | null; salida_at: string; regreso_at: string; km: number; horas: number; gas: number | null; sueldo: number; total: number | null; pedidos: number; destinos: string[]; por_pedido: number | null; clientes: string[] };
+type Viaje = { id: string; chofer: string; tipo: string; motivo: string | null; salida_at: string; regreso_at: string; km: number; horas: number; regreso_tarde?: boolean; gas: number | null; sueldo: number; total: number | null; pedidos: number; destinos: string[]; por_pedido: number | null; clientes: string[] };
 type Tipo = { tipo: string; viajes: number; km: number; horas: number; gas: number; sueldo: number; pedidos: number };
 type Destino = { destino: string; viajes: number; pedidos: number; costo: number; por_pedido: number };
 type Carga = { id: string; chofer: string; monto: number; litros: number | null; km: number; created_at: string };
@@ -184,7 +184,7 @@ export default function AdminCamionetaPage() {
                     <div>
                       <div style={{ fontWeight: 800 }}>{fecha(v.salida_at)} · {v.chofer}</div>
                       <div style={{ fontSize: 13, color: C.muted }}>{NOMBRE_TIPO[v.tipo]}{v.motivo ? ` · ${v.motivo}` : ""}{v.destinos.length ? ` · ${v.destinos.join(", ")}` : ""}</div>
-                      <div style={{ fontSize: 13, color: C.muted }}>{v.km.toLocaleString("es-MX")} km · {v.horas.toFixed(1)} h · gasolina {pesos(v.gas)} + sueldo {pesos(v.sueldo)}</div>
+                      <div style={{ fontSize: 13, color: C.muted }}>{v.km.toLocaleString("es-MX")} km · {v.horas.toFixed(1)} h{v.regreso_tarde ? " (estimado: el regreso se marcó tarde)" : ""} · gasolina {pesos(v.gas)} + sueldo {pesos(v.sueldo)}</div>
                     </div>
                     <div style={{ textAlign: "right" }}>
                       <div style={{ fontSize: 20, fontWeight: 900 }}>{pesos(v.total)}</div>

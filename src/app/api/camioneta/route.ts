@@ -252,7 +252,11 @@ export async function POST(request: Request) {
 
       const filas = lista.map((v) => {
         const km = Math.max(0, Number(v.km_fin || 0) - Number(v.km_inicio || 0));
-        const horas = Math.max(0, (new Date(v.regreso_at as string).getTime() - new Date(v.salida_at as string).getTime()) / 3600000);
+        const horasReloj = Math.max(0, (new Date(v.regreso_at as string).getTime() - new Date(v.salida_at as string).getTime()) / 3600000);
+        // Si el regreso se registró muchas horas después (se les olvidó marcarlo), el reloj no sirve:
+        // se estima el tiempo por los kilómetros (35 km/h) más 10 minutos por pedido entregado.
+        const regresoTarde = horasReloj > 8;
+        const horas = regresoTarde ? km / 35 + ((pedidosPorViaje.get(v.id as string) || []).length * 10) / 60 : horasReloj;
         const ck = costoKmPorVehiculo.get(v.vehiculo_id as string)?.costoKm ?? null;
         const gas = ck === null ? null : r2(km * ck);
         const sueldo = r2(horas * (costoHora.get(v.chofer as string) || 0));
@@ -260,7 +264,7 @@ export async function POST(request: Request) {
         const total = gas === null ? null : r2(gas + sueldo);
         return {
           id: v.id, chofer: v.chofer, tipo: v.tipo, motivo: v.motivo, salida_at: v.salida_at, regreso_at: v.regreso_at,
-          km: r2(km), horas: r2(horas), gas, sueldo, total, pedidos: pedidos.length,
+          km: r2(km), horas: r2(horas), regreso_tarde: regresoTarde, gas, sueldo, total, pedidos: pedidos.length,
           destinos: Array.from(new Set(pedidos.map((p) => p.destino))),
           por_pedido: total !== null && pedidos.length > 0 ? r2(total / pedidos.length) : null,
           clientes: pedidos.map((p) => p.cliente).slice(0, 30),
