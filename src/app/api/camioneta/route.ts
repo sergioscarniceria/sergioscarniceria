@@ -179,11 +179,14 @@ export async function POST(request: Request) {
 
     if (accion === "resumen") {
       const dias = Math.min(370, Math.max(1, num(body?.dias) || 30));
-      const desde = new Date(Date.now() - dias * 86400000).toISOString();
+      // Rango por fechas (día de México, UTC-6) o, si no viene, los últimos N días
+      const esFecha = (x: unknown) => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x);
+      const desde = esFecha(body?.desde) ? new Date(`${body.desde}T00:00:00-06:00`).toISOString() : new Date(Date.now() - dias * 86400000).toISOString();
+      const hasta = esFecha(body?.hasta) ? new Date(`${body.hasta}T23:59:59.999-06:00`).toISOString() : new Date(Date.now() + 86400000).toISOString();
       const [{ data: vehiculos }, { data: cargasTodas }, { data: viajes }, { data: choferes }, { data: abiertos }] = await Promise.all([
         sb.from("vehiculos").select("id, nombre, placas, km_actual, activo, solo_admin, km_por_litro, precio_litro").order("created_at"),
         sb.from("vehiculo_cargas").select("id, vehiculo_id, chofer, monto, litros, km, created_at").eq("anulado", false).order("km", { ascending: true }).range(0, 4999),
-        sb.from("vehiculo_viajes").select("id, vehiculo_id, chofer, tipo, motivo, salida_at, regreso_at, km_inicio, km_fin, pedidos").eq("anulado", false).not("regreso_at", "is", null).gte("salida_at", desde).order("salida_at", { ascending: false }).range(0, 4999),
+        sb.from("vehiculo_viajes").select("id, vehiculo_id, chofer, tipo, motivo, salida_at, regreso_at, km_inicio, km_fin, pedidos").eq("anulado", false).not("regreso_at", "is", null).gte("salida_at", desde).lte("salida_at", hasta).order("salida_at", { ascending: false }).range(0, 4999),
         sb.from("vehiculo_choferes").select("chofer, sueldo_semanal, prestaciones_pct, horas_semana"),
         sb.from("vehiculo_viajes").select("id, chofer, tipo, motivo, salida_at, km_inicio").is("regreso_at", null).eq("anulado", false),
       ]);
@@ -264,6 +267,37 @@ export async function POST(request: Request) {
         };
       });
 
+      // ── Costeo por pedido: a cada pedido le toca su parte del viaje, contra lo que se le vendió ──
+      const idsPedidos = Array.from(new Set(Array.from(pedidosPorViaje.values()).flatMap((ps) => ps.map((p) => p.id))));
+      const ventaDe = new Map<string, { venta: number; envio: number }>();
+      for (let i = 0; i < idsPedidos.length; i += 150) {
+        const lote = idsPedidos.slice(i, i + 150);
+        const [{ data: ords }, { data: its }] = await Promise.all([
+          sb.from("orders").select("id, discount_amount").in("id", lote),
+          sb.from("order_items").select("order_id, product, kilos, prepared_kilos, price, sale_type, quantity, is_fixed_price_piece").in("order_id", lote).range(0, 9999),
+        ]);
+        for (const o of ords || []) ventaDe.set(o.id as string, { venta: -Number(o.discount_amount || 0), envio: 0 });
+        for (const it of its || []) {
+          const v = ventaDe.get(it.order_id as string); if (!v) continue;
+          const linea = it.sale_type === "pieza" && it.is_fixed_price_piece
+            ? Number(it.quantity || 0) * Number(it.price || 0)
+            : Number(it.prepared_kilos || it.kilos || 0) * Number(it.price || 0);
+          v.venta += linea;
+          if (/env[ií]o/i.test(String(it.product || ""))) v.envio += linea;
+        }
+      }
+      const costeoPedidos = filas.filter((f) => f.tipo === "reparto" && f.por_pedido !== null).flatMap((f) =>
+        (pedidosPorViaje.get(f.id as string) || []).map((p) => {
+          const v = ventaDe.get(p.id) || { venta: 0, envio: 0 };
+          const venta = r2(Math.max(0, v.venta));
+          const costo = f.por_pedido as number;
+          return {
+            id: p.id, cliente: p.cliente, destino: p.destino, salida_at: f.salida_at, chofer: f.chofer,
+            pedidos_en_viaje: f.pedidos, km_viaje: f.km, venta, envio_cobrado: r2(v.envio), costo,
+            pct: venta > 0 ? r2((costo / venta) * 100) : null,
+          };
+        }));
+
       const porTipo = ["reparto", "negocio", "personal"].map((tipo) => {
         const fs = filas.filter((f) => f.tipo === tipo);
         return { tipo, viajes: fs.length, km: r2(fs.reduce((a, f) => a + f.km, 0)), horas: r2(fs.reduce((a, f) => a + f.horas, 0)), gas: r2(fs.reduce((a, f) => a + (f.gas || 0), 0)), sueldo: r2(fs.reduce((a, f) => a + f.sueldo, 0)), pedidos: fs.reduce((a, f) => a + f.pedidos, 0) };
@@ -277,13 +311,13 @@ export async function POST(request: Request) {
         d.viajes += 1; d.pedidos += f.pedidos; d.costo += f.total;
         porDestino.set(nombre, d);
       }
-      const cargasPeriodo = (cargasTodas || []).filter((c) => (c.created_at as string) >= desde).sort((a, b) => ((a.created_at as string) < (b.created_at as string) ? 1 : -1));
+      const cargasPeriodo = (cargasTodas || []).filter((c) => (c.created_at as string) >= desde && (c.created_at as string) <= hasta).sort((a, b) => ((a.created_at as string) < (b.created_at as string) ? 1 : -1));
 
       return NextResponse.json({
         success: true, dias,
         vehiculos: (vehiculos || []).map((v) => ({ ...v, ...(costoKmPorVehiculo.get(v.id) || {}) })),
         choferes: choferes || [], abiertos: abiertos || [],
-        viajes: filas, por_tipo: porTipo,
+        viajes: filas, por_tipo: porTipo, costeo_pedidos: costeoPedidos,
         por_destino: Array.from(porDestino.entries()).map(([destino, d]) => ({ destino, viajes: d.viajes, pedidos: d.pedidos, costo: r2(d.costo), por_pedido: r2(d.costo / d.pedidos) })).sort((a, b) => b.pedidos - a.pedidos),
         cargas: cargasPeriodo, gasolina_periodo: r2(cargasPeriodo.reduce((a, c) => a + Number(c.monto || 0), 0)),
       });

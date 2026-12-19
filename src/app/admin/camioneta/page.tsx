@@ -10,7 +10,8 @@ type Tipo = { tipo: string; viajes: number; km: number; horas: number; gas: numb
 type Destino = { destino: string; viajes: number; pedidos: number; costo: number; por_pedido: number };
 type Carga = { id: string; chofer: string; monto: number; litros: number | null; km: number; created_at: string };
 type Chofer = { chofer: string; sueldo_semanal: number; prestaciones_pct: number; horas_semana: number };
-type Datos = { vehiculos: Vehiculo[]; choferes: Chofer[]; abiertos: { id: string; chofer: string; tipo: string; motivo: string | null; salida_at: string }[]; viajes: Viaje[]; por_tipo: Tipo[]; por_destino: Destino[]; cargas: Carga[]; gasolina_periodo: number };
+type Costeo = { id: string; cliente: string; destino: string; salida_at: string; chofer: string; pedidos_en_viaje: number; km_viaje: number; venta: number; envio_cobrado: number; costo: number; pct: number | null };
+type Datos = { costeo_pedidos?: Costeo[]; vehiculos: Vehiculo[]; choferes: Chofer[]; abiertos: { id: string; chofer: string; tipo: string; motivo: string | null; salida_at: string }[]; viajes: Viaje[]; por_tipo: Tipo[]; por_destino: Destino[]; cargas: Carga[]; gasolina_periodo: number };
 
 const C = { text: "#3b1c16", muted: "#7a5a52", line: "rgba(92,27,17,0.15)", primary: "#7b2218", green: "#1f7a4d", danger: "#b3261e", bg: "#f7f1e8" };
 const pesos = (n: number | null | undefined) => (n === null || n === undefined ? "—" : `$${Number(n).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
@@ -22,6 +23,9 @@ export default function AdminCamionetaPage() {
   const [d, setD] = useState<Datos | null>(null);
   const [error, setError] = useState("");
   const [abierto, setAbierto] = useState("");
+  const [desde, setDesde] = useState("");
+  const [hasta, setHasta] = useState("");
+  const [orden, setOrden] = useState<"caro" | "eficiente" | "fecha">("caro");
 
   async function api(body: Record<string, unknown>) {
     const { data: ses } = await getSupabaseClient().auth.getSession();
@@ -30,11 +34,25 @@ export default function AdminCamionetaPage() {
     return { ok: res.ok && data?.success === true, data };
   }
   async function cargar(n = dias) {
-    const r = await api({ accion: "resumen", dias: n });
+    const r = await api({ accion: "resumen", dias: n, ...(desde && hasta ? { desde, hasta } : {}) });
     if (!r.ok) { setError(String(r.data?.error || "No se pudo cargar.")); return; }
     setError(""); setD(r.data as Datos);
   }
-  useEffect(() => { cargar(dias); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [dias]);
+  useEffect(() => { cargar(dias); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [dias, desde, hasta]);
+  const hoyMx = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Mexico_City" });
+  function esteMes() { const h = hoyMx(); setDesde(`${h.slice(0, 8)}01`); setHasta(h); }
+
+  // Costeo por pedido. Semáforo: el reparto se come hasta 5% de la venta = conviene; más de 10% = no conviene.
+  const costeo = d?.costeo_pedidos || [];
+  const nivel = (c: Costeo): "bien" | "regular" | "mal" => (c.pct === null || c.pct > 10 ? "mal" : c.pct > 5 ? "regular" : "bien");
+  const costeoOrdenado = [...costeo].sort((a, b) =>
+    orden === "caro" ? b.costo - a.costo : orden === "eficiente" ? (a.pct ?? 9999) - (b.pct ?? 9999) : (a.salida_at < b.salida_at ? 1 : -1));
+  const masCaro = costeo.length ? [...costeo].sort((a, b) => b.costo - a.costo)[0] : null;
+  const masEficiente = costeo.filter((c) => c.pct !== null).sort((a, b) => (a.pct as number) - (b.pct as number))[0] || null;
+  const ventaCosteo = costeo.reduce((a, c) => a + c.venta, 0);
+  const costoCosteo = costeo.reduce((a, c) => a + c.costo, 0);
+  const COLOR_NIVEL = { bien: "#1f7a4d", regular: "#a66a10", mal: "#b3261e" } as const;
+  const TXT_NIVEL = { bien: "Conviene", regular: "Regular", mal: "No conviene" } as const;
 
   async function editarVehiculo(v: Vehiculo) {
     const nombre = window.prompt("Nombre de la camioneta:", v.nombre); if (nombre === null) return;
@@ -74,7 +92,15 @@ export default function AdminCamionetaPage() {
           <Link href="/" style={{ ...mini, textDecoration: "none", color: C.text }}>Inicio</Link>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          {[7, 30, 90].map((n) => <button key={n} onClick={() => setDias(n)} style={chip(dias === n)}>Últimos {n} días</button>)}
+          {[7, 30, 90].map((n) => <button key={n} onClick={() => { setDesde(""); setHasta(""); setDias(n); }} style={chip(!(desde && hasta) && dias === n)}>Últimos {n} días</button>)}
+          <button onClick={esteMes} style={chip(Boolean(desde && hasta) && desde.endsWith("-01") && hasta === hoyMx())}>Este mes</button>
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", fontSize: 14, fontWeight: 700 }}>
+          <span>Desde</span>
+          <input type="date" value={desde} onChange={(e) => setDesde(e.target.value)} style={{ padding: "8px 10px", borderRadius: 10, border: `1px solid ${C.line}`, fontSize: 15 }} />
+          <span>Hasta</span>
+          <input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} style={{ padding: "8px 10px", borderRadius: 10, border: `1px solid ${C.line}`, fontSize: 15 }} />
+          {desde && hasta ? null : (desde || hasta) ? <span style={{ color: C.muted, fontWeight: 600 }}>Pon las dos fechas</span> : null}
         </div>
         {error && <div style={{ ...tarjeta, color: C.danger, fontWeight: 700 }}>{error}</div>}
         {!d ? !error && <div style={tarjeta}>Cargando…</div> : (
@@ -102,6 +128,39 @@ export default function AdminCamionetaPage() {
                   </div>
                 </div>
               ))}
+            </div>
+
+            <div style={tarjeta}>
+              <div style={{ fontWeight: 800, fontSize: 17 }}>💰 Costeo por pedido ({costeo.length})</div>
+              <div style={{ fontSize: 13, color: C.muted }}>A cada pedido le toca su parte del viaje (gasolina + sueldo del chofer, entre los pedidos que iban). Conviene si llevarlo costó hasta 5% de lo que se vendió; no conviene si pasó de 10%.</div>
+              {costeo.length === 0 ? <div style={{ color: C.muted }}>No hay pedidos con viaje registrado en estas fechas.</div> : (
+                <>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 8 }}>
+                    <div style={{ border: `1px solid ${C.line}`, borderRadius: 12, padding: 10 }}><div style={{ fontSize: 12, color: C.muted, fontWeight: 700 }}>Reparto / venta</div><div style={{ fontSize: 20, fontWeight: 900 }}>{ventaCosteo > 0 ? `${((costoCosteo / ventaCosteo) * 100).toFixed(1)}%` : "—"}</div><div style={{ fontSize: 12, color: C.muted }}>{pesos(costoCosteo)} de {pesos(ventaCosteo)}</div></div>
+                    <div style={{ border: `1px solid ${C.line}`, borderRadius: 12, padding: 10 }}><div style={{ fontSize: 12, color: C.muted, fontWeight: 700 }}>Promedio por pedido</div><div style={{ fontSize: 20, fontWeight: 900 }}>{pesos(costoCosteo / costeo.length)}</div><div style={{ fontSize: 12, color: C.muted }}>{costeo.filter((c) => nivel(c) === "bien").length} convienen · {costeo.filter((c) => nivel(c) === "mal").length} no</div></div>
+                    {masCaro && <div style={{ border: `1px solid ${C.line}`, borderRadius: 12, padding: 10 }}><div style={{ fontSize: 12, color: C.muted, fontWeight: 700 }}>El más costoso</div><div style={{ fontSize: 20, fontWeight: 900, color: C.danger }}>{pesos(masCaro.costo)}</div><div style={{ fontSize: 12, color: C.muted }}>{masCaro.cliente} · {masCaro.destino}</div></div>}
+                    {masEficiente && <div style={{ border: `1px solid ${C.line}`, borderRadius: 12, padding: 10 }}><div style={{ fontSize: 12, color: C.muted, fontWeight: 700 }}>El más eficiente</div><div style={{ fontSize: 20, fontWeight: 900, color: C.green }}>{masEficiente.pct}%</div><div style={{ fontSize: 12, color: C.muted }}>{masEficiente.cliente} · {pesos(masEficiente.costo)} de {pesos(masEficiente.venta)}</div></div>}
+                  </div>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    <button onClick={() => setOrden("caro")} style={chip(orden === "caro")}>Más costosos</button>
+                    <button onClick={() => setOrden("eficiente")} style={chip(orden === "eficiente")}>Más eficientes</button>
+                    <button onClick={() => setOrden("fecha")} style={chip(orden === "fecha")}>Por fecha</button>
+                  </div>
+                  {costeoOrdenado.map((c, i) => (
+                    <div key={`${c.id}-${i}`} style={{ borderTop: `1px solid ${C.line}`, paddingTop: 8, display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+                      <div>
+                        <div style={{ fontWeight: 800 }}>{i + 1}. {c.cliente}</div>
+                        <div style={{ fontSize: 13, color: C.muted }}>{fecha(c.salida_at)} · {c.chofer} · {c.destino} · iba con {c.pedidos_en_viaje} pedido{c.pedidos_en_viaje === 1 ? "" : "s"} · {c.km_viaje.toLocaleString("es-MX")} km el viaje</div>
+                        <div style={{ fontSize: 13, color: C.muted }}>Venta {pesos(c.venta)}{c.envio_cobrado > 0 ? ` (incluye ${pesos(c.envio_cobrado)} de envío cobrado)` : ""}</div>
+                      </div>
+                      <div style={{ textAlign: "right" }}>
+                        <div style={{ fontSize: 18, fontWeight: 900 }}>{pesos(c.costo)}</div>
+                        <div style={{ fontSize: 13, fontWeight: 800, color: COLOR_NIVEL[nivel(c)] }}>{c.pct === null ? "Sin venta" : `${c.pct}% de la venta`} · {TXT_NIVEL[nivel(c)]}</div>
+                      </div>
+                    </div>
+                  ))}
+                </>
+              )}
             </div>
 
             {d.por_destino.length > 0 && (
