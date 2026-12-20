@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { getSupabaseClient } from "@/lib/supabase";
 import NotificationBell from "@/components/NotificationBell";
 import ScaleButton from "@/components/ScaleButton";
+import ProduccionCarne from "@/components/ProduccionCarne";
 import { getScale } from "@/lib/scale";
 import { itemSubtotal } from "@/lib/itemSubtotal";
 
@@ -469,6 +470,7 @@ function isOrderReady(o: Order) {
 
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
             <NotificationBell />
+            <ProduccionCarne estiloBoton={secondaryButtonStyle} />
             <Link href="/" style={secondaryButtonStyle}>Inicio</Link>
             <Link href="/pedidos" style={secondaryButtonStyle}>Pedidos</Link>
             <Link href="/repartidores" style={repartidoresButtonStyle}>Repartidores</Link>

@@ -12,6 +12,7 @@ import ScaleButton from "@/components/ScaleButton";
 import { getScale } from "@/lib/scale";
 import { sendCfd, type CfdItemLine } from "@/lib/cfd-channel";
 import QrScanner from "@/components/QrScanner";
+import ProduccionCarne from "@/components/ProduccionCarne";
 
 type Item = {
   id: string;
@@ -1362,6 +1363,7 @@ const paidTickets = useMemo(() => {
             >
               {isPOS ? "✕ Salir POS" : "🖥 Modo POS"}
             </button>
+            <ProduccionCarne quien={attendant} />
             <button
               onClick={() => { setShowExistencias(true); setExistenciasSearch(""); }}
               style={{ padding: "14px 20px", borderRadius: 14, border: `1px solid ${COLORS.border}`, background: products.some(agotadoHoy) ? "rgba(180,35,24,0.10)" : "white", color: products.some(agotadoHoy) ? COLORS.danger : COLORS.text, fontWeight: 800, cursor: "pointer", fontSize: 16, minHeight: 48 }}
