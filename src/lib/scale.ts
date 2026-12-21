@@ -50,6 +50,9 @@ class TorreyScale {
   private _useRelay: boolean | null = null;
   private _relayInterval: any = null;
   private _relayLastFetchTs: number = 0;
+  // Momento de la última lectura real que mandó la báscula (aunque el peso no haya cambiado).
+  // Sirve para saber si el número en pantalla es de ahorita o se quedó trabado.
+  private _lastReadTs: number = 0;
 
   get usingRelay(): boolean {
     return this._useRelay === true;
@@ -69,6 +72,11 @@ class TorreyScale {
 
   get lastStable(): boolean {
     return this._lastStable;
+  }
+
+  /** Milisegundos desde la última lectura real de la báscula. Muy grande si nunca ha leído. */
+  get msSinLectura(): number {
+    return this._lastReadTs > 0 ? Date.now() - this._lastReadTs : Number.MAX_SAFE_INTEGER;
   }
 
   // Suscribirse a cambios de peso
@@ -311,6 +319,7 @@ class TorreyScale {
 
     let weight = parseFloat(match[1]);
     if (negativo) weight = -weight;
+    this._lastReadTs = Date.now();
 
     const stable = true; // La Torrey PCR responde solo cuando tiene lectura estable
 
@@ -383,6 +392,7 @@ class TorreyScale {
       const kg = Number(data.kg || 0);
       const staleMs = Number(data.stale_ms || 0);
       const stable = staleMs <= RELAY_STALE_THRESHOLD_MS;
+      this._lastReadTs = Date.now() - staleMs;
 
       if (kg !== this._lastWeight || stable !== this._lastStable) {
         this.notifyListeners(kg, "kg", stable);

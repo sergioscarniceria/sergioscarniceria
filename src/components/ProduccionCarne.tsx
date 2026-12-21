@@ -86,6 +86,7 @@ export default function ProduccionCarne({ quien, estiloBoton }: { quien?: string
     if (!producto) return setAviso({ tipo: "error", texto: "Escoge el producto." });
     if (!(kilos > 0)) return setAviso({ tipo: "error", texto: conBascula ? "Pon la carne en la báscula." : "Escribe el peso en kilos." });
     if (kilos < 0.05) return setAviso({ tipo: "error", texto: "El peso es menor a 50 gramos. Revisa la báscula." });
+    if (conBascula && getScale().msSinLectura > 4000) return setAviso({ tipo: "error", texto: "La báscula no está mandando peso nuevo. Levanta la carne y vuelve a ponerla; si no cambia, reconecta la báscula." });
     setGuardando(true);
     const r = await api({ accion: modo, destino, lote_id: loteId, producto, kilos, cerrar: modo === "salida" ? cerrar : undefined, quien: quien || "" });
     setGuardando(false);

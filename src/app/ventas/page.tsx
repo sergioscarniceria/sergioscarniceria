@@ -776,6 +776,8 @@ if (isFixedPieceProduct && !Number.isInteger(Number(kilos))) {
     return;
   }
 
+  if (!pesoConfiable(Number(finalKilos.toFixed(3)))) return;
+
   setItems((prev) => [
     ...prev,
     {
@@ -799,6 +801,24 @@ if (isFixedPieceProduct && !Number.isInteger(Number(kilos))) {
     setItems((prev) => prev.filter((i) => i.id !== id));
   }
 
+  // Candados de báscula (21 dic 2026, pedido de Karina Marín: 5 productos con el mismo peso exacto).
+  // 1) Si la báscula lleva segundos sin mandar lectura, el número en pantalla puede ser el de antes.
+  // 2) Si el peso es idéntico al gramo al de otro renglón del ticket, casi seguro no se cambió el producto.
+  // Son avisos con confirmación, no bloqueos: nunca impiden vender.
+  function pesoConfiable(peso: number, idPropio?: string): boolean {
+    if (!scaleConnected) return true;
+    const ms = getScale().msSinLectura;
+    if (!scaleStable || ms > 4000) {
+      const seg = ms > 600000 ? "mucho tiempo" : `${Math.round(ms / 1000)} segundos`;
+      if (!confirm(`⚠️ La báscula lleva ${seg} sin mandar un peso nuevo.\n\nPuede estar trabada y mostrando el peso de antes (${peso.toFixed(3)} kg).\n\nLevanta el producto y vuelve a ponerlo. Si el número no cambia, desconecta y vuelve a conectar la báscula.\n\n¿Usar de todos modos este peso?`)) return false;
+    }
+    const igual = items.find((i) => i.id !== idPropio && !i.falta_pesar && !(i.sale_type === "pieza" && i.is_fixed_price_piece) && Number(Number(i.kilos || 0).toFixed(3)) === Number(peso.toFixed(3)));
+    if (igual) {
+      if (!confirm(`⚠️ ${peso.toFixed(3)} kg es exactamente el mismo peso que ya tiene "${igual.product}" en este ticket.\n\n¿Ya cambiaste el producto en la báscula?\n\nAceptar = sí, pesa lo mismo.\nCancelar = volver a pesar.`)) return false;
+    }
+    return true;
+  }
+
   // Pesar (o rectificar) un renglón de un pedido jalado
   function pesarItem(id: string) {
     const w = scaleConnected ? scaleWeight : Number(kilos);
@@ -812,6 +832,7 @@ if (isFixedPieceProduct && !Number.isInteger(Number(kilos))) {
       alert(`La báscula marca ${gramos(peso)}. No se puede vender menos de 50 gramos: pon el producto en la báscula y vuelve a tocar Pesar.`);
       return;
     }
+    if (!pesoConfiable(peso, id)) return;
     setItems((prev) => prev.map((item) => (item.id === id ? { ...item, kilos: peso, prepared_kilos: peso, falta_pesar: false } : item)));
     setKilos("");
   }
