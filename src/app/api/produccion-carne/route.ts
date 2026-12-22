@@ -11,6 +11,7 @@ import { DESTINOS_PRODUCCION } from "@/lib/produccionCarne";
  *  salida  → producto terminado que regresa (con cerrar=true el lote queda terminado)
  *  cerrar  → cerrar un lote sin más pesadas
  *  anular  → admin: anular un lote capturado por error
+ *  quitar_pesada → quitar una pesada equivocada (cualquiera en los primeros 30 min; después solo admin)
  */
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -43,7 +44,7 @@ export async function POST(request: Request) {
       const ids = lotes.map((l) => l.id as string);
       const pesadas: Pesada[] = [];
       for (let i = 0; i < ids.length; i += 150) {
-        const { data } = await sb.from("produccion_pesadas").select("*").in("lote_id", ids.slice(i, i + 150)).order("created_at").range(0, 4999);
+        const { data } = await sb.from("produccion_pesadas").select("*").in("lote_id", ids.slice(i, i + 150)).eq("anulada", false).order("created_at").range(0, 4999);
         pesadas.push(...((data as Pesada[]) || []));
       }
       const armar = (l: Record<string, unknown>) => {
@@ -112,9 +113,28 @@ export async function POST(request: Request) {
 
     if (accion === "cerrar") {
       const loteId = String(body?.lote_id || "");
-      const { count } = await sb.from("produccion_pesadas").select("id", { count: "exact", head: true }).eq("lote_id", loteId).eq("tipo", "salida");
+      const { count } = await sb.from("produccion_pesadas").select("id", { count: "exact", head: true }).eq("lote_id", loteId).eq("tipo", "salida").eq("anulada", false);
       if (!count) return err("Primero pesa lo que salió de producción.");
       await sb.from("produccion_lotes").update({ estado: "terminado", terminado_por: quien, terminado_at: new Date().toISOString() }).eq("id", loteId).eq("estado", "abierto");
+      return estado();
+    }
+
+    if (accion === "quitar_pesada") {
+      const { data: pes } = await sb.from("produccion_pesadas").select("id, lote_id, tipo, created_at, anulada").eq("id", String(body?.pesada_id || "")).maybeSingle();
+      if (!pes || pes.anulada) return err("Esa pesada ya no está.");
+      const minutos = (Date.now() - new Date(pes.created_at as string).getTime()) / 60000;
+      if (!esAdmin && minutos > 30) return err("Ya pasó más de media hora. Pídele al administrador que la corrija.", 403);
+      // No se borra: queda marcada como anulada, con quién y cuándo
+      await sb.from("produccion_pesadas").update({ anulada: true, anulada_por: quien, anulada_at: new Date().toISOString() }).eq("id", pes.id);
+      const { data: quedan } = await sb.from("produccion_pesadas").select("tipo").eq("lote_id", pes.lote_id).eq("anulada", false);
+      const hayEntrada = (quedan || []).some((q) => q.tipo === "entrada");
+      const haySalida = (quedan || []).some((q) => q.tipo === "salida");
+      if (!hayEntrada && !haySalida) {
+        await sb.from("produccion_lotes").update({ estado: "anulado", anulado_por: quien }).eq("id", pes.lote_id);
+      } else if (!haySalida) {
+        // Si era la única salida de un lote ya cerrado, el lote se vuelve a abrir
+        await sb.from("produccion_lotes").update({ estado: "abierto", terminado_por: null, terminado_at: null }).eq("id", pes.lote_id).eq("estado", "terminado");
+      }
       return estado();
     }
 

@@ -4,7 +4,7 @@
 // y, cuando regresa terminada, se vuelve a pesar para saber cuánto rindió.
 // No genera ticket ni pasa por caja. (Sergio, 20 dic 2026)
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getSupabaseClient } from "@/lib/supabase";
 import { getScale } from "@/lib/scale";
 import { DESTINOS_PRODUCCION, nombreDestino } from "@/lib/produccionCarne";
@@ -51,6 +51,7 @@ export default function ProduccionCarne({ quien, estiloBoton }: { quien?: string
   const [aviso, setAviso] = useState<{ tipo: "ok" | "error"; texto: string } | null>(null);
   const [peso, setPeso] = useState(0);
   const [conBascula, setConBascula] = useState(false);
+  const pesoDesde = useRef(0); // cuándo cambió el peso por última vez
 
   function recibir(d: Record<string, unknown>) {
     setAbiertos((d.abiertos as Lote[]) || []);
@@ -65,7 +66,7 @@ export default function ProduccionCarne({ quien, estiloBoton }: { quien?: string
       .then(({ data }) => setProductos(((data as (Prod & { fixed_piece_price: number | null })[]) || []).filter((p) => !(Number(p.fixed_piece_price || 0) > 0))));
     const scale = getScale();
     setConBascula(scale.isConnected);
-    const quitar = scale.onWeight((w) => { setPeso(w); setConBascula(scale.isConnected); });
+    const quitar = scale.onWeight((w) => { pesoDesde.current = Date.now(); setPeso(w); setConBascula(scale.isConnected); });
     const t = setInterval(() => setConBascula(scale.isConnected), 2000);
     return () => { quitar(); clearInterval(t); };
   }, [abierto]);
@@ -87,6 +88,15 @@ export default function ProduccionCarne({ quien, estiloBoton }: { quien?: string
     if (!(kilos > 0)) return setAviso({ tipo: "error", texto: conBascula ? "Pon la carne en la báscula." : "Escribe el peso en kilos." });
     if (kilos < 0.05) return setAviso({ tipo: "error", texto: "El peso es menor a 50 gramos. Revisa la báscula." });
     if (conBascula && getScale().msSinLectura > 4000) return setAviso({ tipo: "error", texto: "La báscula no está mandando peso nuevo. Levanta la carne y vuelve a ponerla; si no cambia, reconecta la báscula." });
+    // El peso tiene que llevar quieto un momento: si acaba de cambiar, todavía están acomodando la carne
+    if (conBascula && Date.now() - pesoDesde.current < 1500) return setAviso({ tipo: "error", texto: "El peso se está moviendo. Espera a que se quede quieto y vuelve a guardar." });
+    if (modo === "salida" && loteElegido && loteElegido.kg_entrada > 0) {
+      const rinde = ((loteElegido.kg_salida + kilos) / loteElegido.kg_entrada) * 100;
+      if (cerrar && rinde < 25 && !window.confirm(`OJO: entraron ${kg(loteElegido.kg_entrada)} y solo estarían saliendo ${kg(loteElegido.kg_salida + kilos)} (${rinde.toFixed(0)}%).\n\n¿Está toda la carne en la báscula?\n\nAceptar = sí, guardar así. Cancelar = volver a pesar.`)) return;
+      if (rinde > 300 && !window.confirm(`OJO: entraron ${kg(loteElegido.kg_entrada)} y estarían saliendo ${kg(loteElegido.kg_salida + kilos)} (${rinde.toFixed(0)}%).\n\n¿Es correcto?\n\nAceptar = sí, guardar así. Cancelar = revisar.`)) return;
+    }
+    if (modo === "entrada" && loteDelDestino && loteDelDestino.kg_salida === 0 && Date.now() - new Date(loteDelDestino.created_at).getTime() > 45 * 60000
+      && !window.confirm(`Ya hay ${kg(loteDelDestino.kg_entrada)} de carne en producción para ${nombreDestino(destino)}.\n\n¿Estás mandando MÁS carne cruda?\n\nAceptar = sí, es más carne cruda.\nCancelar = no, es lo que ya salió hecho (usa "Pesar lo que salió").`)) return;
     setGuardando(true);
     const r = await api({ accion: modo, destino, lote_id: loteId, producto, kilos, cerrar: modo === "salida" ? cerrar : undefined, quien: quien || "" });
     setGuardando(false);
@@ -104,6 +114,15 @@ export default function ProduccionCarne({ quien, estiloBoton }: { quien?: string
     setProducto(""); setBuscar(""); setKilosTexto("");
   }
 
+  async function quitarPesada(p: Pesada) {
+    if (!window.confirm(`¿Quitar esta pesada?\n\n${p.tipo === "entrada" ? "Entró" : "Salió"} ${kg(p.kilos)} de ${p.producto}`)) return;
+    const r = await api({ accion: "quitar_pesada", pesada_id: p.id, quien: quien || "" });
+    if (!r.ok) return setAviso({ tipo: "error", texto: String(r.data?.error || "No se pudo quitar.") });
+    recibir(r.data);
+    setAviso({ tipo: "ok", texto: "Pesada quitada. Vuelve a pesar si hace falta." });
+  }
+  const sePuedeQuitar = (p: Pesada) => esAdmin || Date.now() - new Date(p.created_at).getTime() < 30 * 60000;
+
   const chip = (activo: boolean): React.CSSProperties => ({ padding: "12px 14px", borderRadius: 12, border: `1px solid ${activo ? C.primary : C.line}`, background: activo ? C.primary : "white", color: activo ? "white" : C.text, fontWeight: 800, fontSize: 15, cursor: "pointer" });
 
   const tarjetaLote = (l: Lote) => (
@@ -116,7 +135,14 @@ export default function ProduccionCarne({ quien, estiloBoton }: { quien?: string
         Entró <b>{kg(l.kg_entrada)}</b>{l.kg_salida > 0 ? <> · Salió <b>{kg(l.kg_salida)}</b></> : " · todavía no sale nada"}
         {l.rendimiento !== null && <> · Rinde <b style={{ color: C.green }}>{l.rendimiento}%</b></>}
       </div>
-      <div style={{ fontSize: 12, color: C.muted }}>{l.pesadas.map((p) => `${p.tipo === "entrada" ? "↓" : "↑"} ${p.producto} ${Number(p.kilos).toFixed(3)}`).join(" · ")}</div>
+      <div style={{ fontSize: 12, color: C.muted, display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+        {l.pesadas.map((p) => (
+          <span key={p.id} style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+            {p.tipo === "entrada" ? "↓" : "↑"} {p.producto} {Number(p.kilos).toFixed(3)}
+            {sePuedeQuitar(p) && <button onClick={() => quitarPesada(p)} style={{ padding: "6px 10px", borderRadius: 8, border: `1px solid ${C.danger}`, background: "white", color: C.danger, fontWeight: 800, fontSize: 12, cursor: "pointer" }}>✕ Me equivoqué</button>}
+          </span>
+        ))}
+      </div>
       {esAdmin && l.valor_carne !== undefined && (
         <div style={{ fontSize: 13, color: C.primary, fontWeight: 700 }}>
           Carne: {pesos(l.valor_carne)} {l.valor_es_costo ? "(a costo de compra)" : "(a precio de mostrador)"}
