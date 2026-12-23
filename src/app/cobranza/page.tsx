@@ -510,9 +510,36 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
   }
 
   // Si el celular se tuvo que pedir, se guarda en el cliente (solo si no tenía uno; nunca se pisa).
-  function guardarCelular(customerId?: string | null) {
+  // Si el ticket trae un nombre escrito a mano (sin ficha de cliente), se le crea la ficha con su
+  // celular y se liga el ticket, para que la próxima vez ya no se pida. (Sergio, 23 dic 2026)
+  function guardarCelular(customerId?: string | null, ticket?: { nombre?: string | null; ids?: string[] }) {
     return async (tel: string) => {
-      if (!customerId) return;
+      if (!customerId) {
+        try {
+          const nombre = String(ticket?.nombre || "").replace(/\s+/g, " ").trim();
+          const d10 = String(tel || "").replace(/\D/g, "").slice(-10);
+          if (!nombre || nombre.length < 3 || /^(mostrador|publico|público|cliente)( en general)?$/i.test(nombre) || d10.length !== 10) return;
+          // Si ese celular ya es de un cliente, no se duplica ni se mueve nada
+          const { data: yaTel } = await supabase.from("customers").select("id").or(`phone.ilike.%${d10},phone2.ilike.%${d10}`).limit(1);
+          if (yaTel && yaTel.length > 0) return;
+          let idCliente = "";
+          const { data: mismos } = await supabase.from("customers").select("id, name, phone").ilike("name", nombre.replace(/[%_,()]/g, " ").replace(/ /g, "%")).limit(5);
+          const igual = (mismos || []).find((c) => String(c.name || "").replace(/\s+/g, " ").trim().toLowerCase() === nombre.toLowerCase());
+          if (igual) {
+            if (String(igual.phone || "").replace(/\D/g, "")) return; // ya tiene otro celular: no se pisa
+            const { error } = await supabase.from("customers").update({ phone: d10 }).eq("id", igual.id);
+            if (error) return;
+            idCliente = String(igual.id);
+          } else {
+            const { data: nuevo, error } = await supabase.from("customers").insert([{ name: nombre, phone: d10 }]).select("id").single();
+            if (error || !nuevo) { window.alert("El mensaje sí se manda, pero el celular NO se pudo guardar. Anótalo y avísale a Sergio."); return; }
+            idCliente = String(nuevo.id);
+          }
+          const ids = (ticket?.ids || []).filter(Boolean);
+          if (idCliente && ids.length > 0) await supabase.from("orders").update({ customer_id: idCliente }).in("id", ids).is("customer_id", null);
+        } catch { /* nunca estorba el envío */ }
+        return;
+      }
       const { data } = await supabase.from("customers").select("phone").eq("id", customerId).maybeSingle();
       if (data && !String(data.phone || "").replace(/\D/g, "")) {
         await supabase.from("customers").update({ phone: tel }).eq("id", customerId);
@@ -521,8 +548,8 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
   }
   function guardarCelularDePedido(orderId: string) {
     return async (tel: string) => {
-      const { data } = await supabase.from("orders").select("customer_id").eq("id", orderId).maybeSingle();
-      await guardarCelular((data?.customer_id as string | null) || null)(tel);
+      const { data } = await supabase.from("orders").select("customer_id, customer_name").eq("id", orderId).maybeSingle();
+      await guardarCelular((data?.customer_id as string | null) || null, { nombre: data?.customer_name as string | null, ids: [orderId] })(tel);
     };
   }
 
@@ -4412,7 +4439,7 @@ if (cashError) {
                                     total: combinedFinalTotal(),
                                     ids: [selectedTicket.id, ...extraTickets.map((t) => t.id)],
                                   }),
-                                  guardarCelular(selectedTicket.customer_id)
+                                  guardarCelular(selectedTicket.customer_id, { nombre: selectedTicket.customer_name, ids: [selectedTicket.id] })
                                 );
                               }}
                               style={secondaryActionButtonStyle}
@@ -5190,7 +5217,7 @@ if (cashError) {
                             esCredito
                               ? textoPagare({ nombre: historialTicket.customer_name, folio: ticketFolio(historialTicket.id), total: totalW, id: historialTicket.id })
                               : textoTicket({ nombre: historialTicket.customer_name, folio: ticketFolio(historialTicket.id), total: totalW, ids: [historialTicket.id] }),
-                            guardarCelular(historialTicket.customer_id)
+                            guardarCelular(historialTicket.customer_id, { nombre: historialTicket.customer_name, ids: [historialTicket.id] })
                           );
                         }}
                         style={secondaryActionButtonStyle}
@@ -5334,7 +5361,7 @@ if (cashError) {
               <button
                 onClick={() => {
                   const v = ventaManualLista;
-                  enviarPorWhatsApp(celularDeCliente(v.customerId), textoTicket({ nombre: v.nombre, folio: ticketFolio(v.id), total: v.total, ids: [v.id] }), guardarCelular(v.customerId));
+                  enviarPorWhatsApp(celularDeCliente(v.customerId), textoTicket({ nombre: v.nombre, folio: ticketFolio(v.id), total: v.total, ids: [v.id] }), guardarCelular(v.customerId, { nombre: v.nombre, ids: [v.id] }));
                 }}
                 style={successButtonStyle}
               >
