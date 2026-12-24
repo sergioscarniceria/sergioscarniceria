@@ -112,6 +112,10 @@ const CANJES: { nombre: string; puntos: number; producto: string }[] = [
 ];
 const MARCA_LEALTAD = "REGALO LEALTAD";
 const MINIMO_REGALO = 500; // compra mínima (aprox.) para llevarse el regalo
+// Promoción navideña (Sergio, 24 dic 2026): los pedidos en línea hasta el 31 de diciembre llevan bolsa de regalo.
+// Ojo: el texto NO debe decir "🎁 REGALO" pegado, porque esa marca es la que pinta en $0 el pastor de regalo.
+const BOLSA_NAVIDAD_HASTA = new Date("2027-01-01T06:00:00Z"); // fin del 31 de diciembre, hora de México
+const bolsaNavidadActiva = () => Date.now() < BOLSA_NAVIDAD_HASTA.getTime();
 
 const ZONAS: { id: Zona; label: string }[] = [
   { id: "recoger", label: "Paso por él a la carnicería" },
@@ -804,6 +808,7 @@ export default function PedirPage() {
       `Entrega: ${plan.titulo}`,
       preparaciones.length ? `Preparación: ${preparaciones.join(" · ")}` : "",
       regalo && regaloProd ? `🎁 REGALO ${n === 0 ? "PRIMER PEDIDO" : "LEALTAD"}: ½ kg de ${REGALO.producto} SIN COSTO` : "",
+      bolsaNavidadActiva() ? "🎄 BOLSA NAVIDEÑA: incluir su bolsa (promoción en línea hasta el 31 dic, una por cliente). Regístrala en caja con el botón Bolsa de regalo" : "",
       notas.trim() ? `Nota del cliente: ${notas.trim()}` : "",
     ].filter(Boolean);
 
@@ -913,6 +918,7 @@ export default function PedirPage() {
       "",
       ...lineasWa,
       regalo && regaloProd ? `🎁 ½ kg de ${REGALO.producto} de regalo` : "",
+      bolsaNavidadActiva() ? "🎄 Lleva bolsa navideña de regalo" : "",
       "",
       costoEnvio > 0 ? `Envío: ${dinero(costoEnvio)}` : zona !== "recoger" ? "Envío: gratis" : "",
       `Total aprox.: ${dinero(totalConEnvio)}`,
@@ -1064,6 +1070,11 @@ export default function PedirPage() {
                         🍷 Tu compra pasa de {dinero(MINIMO_VINO)}: llévate una botella de vino por solo <b>{dinero(precio(promoVino))}</b>.
                       </div>
                       <button onClick={() => agregar(promoVino.name, 1)} style={{ minHeight: 44, padding: "0 16px", borderRadius: 22, border: 0, background: C.primary, color: "#fff", fontWeight: 800, cursor: "pointer", whiteSpace: "nowrap" }}>Agregar</button>
+                    </div>
+                  )}
+                  {bolsaNavidadActiva() && (
+                    <div style={{ background: C.greenSoft, color: "#1f5c3b", borderRadius: 14, padding: "12px 14px", fontSize: 14, fontWeight: 600 }}>
+                      🎄 Tu pedido llega con regalo: tu bolsa navideña va dentro, sin costo. Una por cliente, hasta el 31 de diciembre.
                     </div>
                   )}
                   {tocaRegalo && prod(REGALO.producto) && totalCarrito < MINIMO_REGALO && (
