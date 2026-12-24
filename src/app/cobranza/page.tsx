@@ -16,6 +16,7 @@ import { getCaja } from "@/lib/caja";
 import SelectorCaja from "@/components/SelectorCaja";
 import { puntosPorBloque, esEntregaADomicilio } from "@/lib/puntos";
 import { RecargaSaldoModal, PagoSaldoModal, CanjePuntosModal } from "@/components/SaldoCaja";
+import BolsaRegalo from "@/components/BolsaRegalo";
 
 // Regalos por puntos (1 punto = $1): los únicos productos por los que se cambian puntos.
 // `producto` es el nombre exacto en el catálogo; el carnicero lo agrega al ticket.
@@ -2969,6 +2970,7 @@ if (cashError) {
             </button>
             <Link href="/" style={secondaryButtonStyle}>Inicio</Link>
             <Link href="/pedidos" style={secondaryButtonStyle}>Pedidos</Link>
+            <BolsaRegalo quien={cashierName} estiloBoton={{ ...secondaryButtonStyle, fontWeight: 800, cursor: "pointer" }} />
             <Link href="/rutas" style={{ ...secondaryButtonStyle, fontWeight: 800 }}>🚚 Próximas rutas</Link>
             <Link href="/rutas/orden" style={{ ...secondaryButtonStyle, fontWeight: 800 }}>🔀 Modificar orden de ruta</Link>
             <Link href="/cxc" style={secondaryButtonStyle}>CxC</Link>
