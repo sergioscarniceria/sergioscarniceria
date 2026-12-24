@@ -61,7 +61,15 @@ export async function POST(request: Request) {
     // Campaña de saldo a favor: otro texto (el mismo para todos) y su propio registro de envíos,
     // para que haber recibido la invitación a la tienda no bloquee este aviso.
     const esSaldo = body?.campana === "saldo";
-    const campanaEnvio = esSaldo ? "saldo_recarga_v1" : CAMPANA;
+    // Felicitación de Navidad: mismo texto para todos y su propio registro de envíos.
+    const esNavidad = body?.campana === "navidad";
+    const campanaEnvio = esSaldo ? "saldo_recarga_v1" : esNavidad ? "feliz_navidad_2026" : CAMPANA;
+    let CONTENT_SID_NAVIDAD: string | null = null;
+    if (esNavidad) {
+      const { data: cfgNav } = await supabase.from("campana_config").select("value").eq("key", "content_sid_navidad").maybeSingle();
+      CONTENT_SID_NAVIDAD = cfgNav?.value || null;
+      if (!CONTENT_SID_NAVIDAD) return NextResponse.json({ error: "Falta la plantilla de Navidad (content_sid_navidad)" }, { status: 400 });
+    }
     let CONTENT_SID_SALDO: string | null = null;
     if (esSaldo) {
       const { data: cfgSaldo } = await supabase.from("campana_config").select("value").eq("key", "content_sid_saldo").maybeSingle();
@@ -167,7 +175,7 @@ export async function POST(request: Request) {
         continue;
       }
       const esMayoreo = cliente.customer_type === "mayoreo";
-      const sidPlantilla = esSaldo ? CONTENT_SID_SALDO : esMayoreo ? CONTENT_SID_MAYOREO : CONTENT_SID;
+      const sidPlantilla = esNavidad ? CONTENT_SID_NAVIDAD : esSaldo ? CONTENT_SID_SALDO : esMayoreo ? CONTENT_SID_MAYOREO : CONTENT_SID;
       if (!sidPlantilla) {
         resultados.push({ phone, ok: false, motivo: "Cliente de mayoreo: su mensaje aún no está aprobado" });
         continue;
