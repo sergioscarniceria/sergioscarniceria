@@ -1940,9 +1940,16 @@ const paidTickets = useMemo(() => {
       <div
         key={avisoAgregado.n}
         role="status"
-        style={{ position: "fixed", top: 14, left: "50%", transform: "translateX(-50%)", zIndex: 9999, background: "#1f7a4d", color: "#fff", padding: "14px 22px", borderRadius: 16, fontWeight: 900, fontSize: 20, boxShadow: "0 10px 30px rgba(0,0,0,0.3)", maxWidth: "92vw", textAlign: "center", pointerEvents: "none" }}
+        style={{ position: "fixed", top: 14, left: "50%", transform: "translateX(-50%)", zIndex: 9999, background: "#1f7a4d", color: "#fff", padding: "14px 22px", borderRadius: 16, fontWeight: 900, fontSize: 20, boxShadow: "0 10px 30px rgba(0,0,0,0.3)", maxWidth: "92vw", textAlign: "center", display: "flex", alignItems: "center", gap: 14, cursor: "pointer" }}
+        onClick={() => { if (avisoTimer.current) clearTimeout(avisoTimer.current); setAvisoAgregado(null); }}
       >
-        ✅ Agregado: {avisoAgregado.texto}
+        <span>✅ Agregado: {avisoAgregado.texto}</span>
+        <button
+          type="button"
+          style={{ background: "#fff", color: "#1f7a4d", border: "none", borderRadius: 12, padding: "8px 18px", fontWeight: 900, fontSize: 18, cursor: "pointer", fontFamily: "inherit" }}
+        >
+          OK
+        </button>
       </div>
     )}
 
