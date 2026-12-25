@@ -1,7 +1,7 @@
 "use client";
 
 import { mapaTopes, topeDe, pctConTope } from "@/lib/topeDescuento";
-import { useEffect, useMemo, useState, useCallback } from "react";
+import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { itemSubtotal, pesoMuyBajo, gramos } from "@/lib/itemSubtotal";
 import { puntosPorBloque, esEntregaADomicilio } from "@/lib/puntos";
 import { getSupabaseClient } from "@/lib/supabase";
@@ -701,6 +701,34 @@ const isFixedPieceProduct =
   // Estado para leyenda de báscula vacía
   const [scaleZeroWarning, setScaleZeroWarning] = useState(false);
 
+  // Aviso breve de "producto agregado": el carnicero ve y oye que sí entró, sin tener que bajar a buscarlo
+  const [avisoAgregado, setAvisoAgregado] = useState<{ texto: string; n: number } | null>(null);
+  const [ultimoAgregadoId, setUltimoAgregadoId] = useState<string | null>(null);
+  const avisoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  function avisarAgregado(id: string, producto: string, detalle: string) {
+    setUltimoAgregadoId(id);
+    setAvisoAgregado({ texto: `${producto} · ${detalle}`, n: Date.now() });
+    if (avisoTimer.current) clearTimeout(avisoTimer.current);
+    avisoTimer.current = setTimeout(() => setAvisoAgregado(null), 2200);
+    try {
+      const AC = (window as unknown as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext }).AudioContext
+        || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (AC) {
+        const ctx = new AC();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = 880;
+        gain.gain.value = 0.15;
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.12);
+        osc.onended = () => { try { ctx.close(); } catch { /* nada */ } };
+      }
+    } catch { /* sin sonido en este equipo: el letrero sí sale */ }
+  }
+
   function addItem() {
   const product = products.find((p) => p.name === selectedProduct);
 
@@ -729,10 +757,11 @@ if (isFixedPieceProduct && !Number.isInteger(Number(kilos))) {
       return;
     }
 
+    const nuevoIdPieza = makeId();
     setItems((prev) => [
       ...prev,
       {
-        id: makeId(),
+        id: nuevoIdPieza,
         product: product.name,
         kilos: 0,
         price: Number(Number(product.fixed_piece_price || 0).toFixed(2)),
@@ -743,6 +772,7 @@ if (isFixedPieceProduct && !Number.isInteger(Number(kilos))) {
         max_discount_percent: product.max_discount_percent ?? null,
       },
     ]);
+    avisarAgregado(nuevoIdPieza, product.name, `${cleanQuantity} pza`);
 
     setKilos("");
     return;
@@ -778,10 +808,12 @@ if (isFixedPieceProduct && !Number.isInteger(Number(kilos))) {
 
   if (!pesoConfiable(Number(finalKilos.toFixed(3)))) return;
 
+  const nuevoIdKg = makeId();
+  avisarAgregado(nuevoIdKg, product.name, `${Number(finalKilos.toFixed(3)).toFixed(3)} kg`);
   setItems((prev) => [
     ...prev,
     {
-      id: makeId(),
+      id: nuevoIdKg,
       product: product.name,
       kilos: Number(finalKilos.toFixed(3)),
       price: Number((Number(product.price || 0) > 0 ? Number(product.price) : Number(product.fixed_piece_price || 0)).toFixed(2)),
@@ -1831,10 +1863,12 @@ const paidTickets = useMemo(() => {
                   if (manualKilos > 0) {
                     const product = products.find((p) => p.name === selectedProduct);
                     if (product) {
+                      const nuevoIdManual = makeId();
+                      avisarAgregado(nuevoIdManual, product.name, `${Number(manualKilos.toFixed(3)).toFixed(3)} kg`);
                       setItems((prev) => [
                         ...prev,
                         {
-                          id: makeId(),
+                          id: nuevoIdManual,
                           product: product.name,
                           kilos: Number(manualKilos.toFixed(3)),
                           price: Number((Number(product.price || 0) > 0 ? Number(product.price) : Number(product.fixed_piece_price || 0)).toFixed(2)),
@@ -1902,13 +1936,23 @@ const paidTickets = useMemo(() => {
       + Agregar a la orden
     </button>
 
+    {avisoAgregado && (
+      <div
+        key={avisoAgregado.n}
+        role="status"
+        style={{ position: "fixed", top: 14, left: "50%", transform: "translateX(-50%)", zIndex: 9999, background: "#1f7a4d", color: "#fff", padding: "14px 22px", borderRadius: 16, fontWeight: 900, fontSize: 20, boxShadow: "0 10px 30px rgba(0,0,0,0.3)", maxWidth: "92vw", textAlign: "center", pointerEvents: "none" }}
+      >
+        ✅ Agregado: {avisoAgregado.texto}
+      </div>
+    )}
+
     <div style={{ marginTop: 18 }}>
       {items.length === 0 ? (
         <div style={emptyBoxStyle}>Todavía no agregas productos</div>
       ) : (
         <div style={orderListStyle}>
-          {items.map((item) => (
-  <div key={item.id} style={orderItemCardStyle}>
+          {[...items].reverse().map((item) => (
+  <div key={item.id} style={item.id === ultimoAgregadoId ? { ...orderItemCardStyle, border: "2px solid #1f7a4d", boxShadow: "0 0 0 3px rgba(31,122,77,0.15)" } : orderItemCardStyle}>
     <div style={orderItemTopStyle}>
       <div style={orderItemNameStyle}>{item.product}</div>
       <div style={orderItemSubtotalStyle}>
