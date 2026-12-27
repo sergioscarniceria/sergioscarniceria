@@ -7,11 +7,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getSupabaseClient } from "@/lib/supabase";
 import { getScale } from "@/lib/scale";
-import { DESTINOS_PRODUCCION, nombreDestino } from "@/lib/produccionCarne";
+import { DESTINOS_PRODUCCION, nombreDestino, BOLSAS_CARNE_SECA, CHICAS_POR_GRANDE } from "@/lib/produccionCarne";
 
 const C = { text: "#2b1d16", muted: "#7a6a5f", line: "rgba(92,27,17,0.14)", primary: "#7b2218", green: "#1f7a4d", warn: "#a66a10", danger: "#b3261e", bg: "#f7f1e8" };
 
-type Pesada = { id: string; tipo: "entrada" | "salida"; producto: string; kilos: number; registrado_por: string | null; created_at: string };
+type Pesada = { id: string; tipo: "entrada" | "salida"; producto: string; kilos: number; piezas?: number | null; registrado_por: string | null; created_at: string };
 type Lote = {
   id: string; destino: string; estado: string; creado_por: string | null; created_at: string; terminado_at: string | null;
   kg_entrada: number; kg_salida: number; rendimiento: number | null; pesadas: Pesada[];
@@ -49,6 +49,9 @@ export default function ProduccionCarne({ quien, estiloBoton }: { quien?: string
   const [esAdmin, setEsAdmin] = useState(false);
   const [guardando, setGuardando] = useState(false);
   const [aviso, setAviso] = useState<{ tipo: "ok" | "error"; texto: string } | null>(null);
+  const [bolsas, setBolsas] = useState<Record<string, string>>({});
+  const [grandesAbiertas, setGrandesAbiertas] = useState("");
+  const [verConversion, setVerConversion] = useState(false);
   const [peso, setPeso] = useState(0);
   const [conBascula, setConBascula] = useState(false);
   const pesoDesde = useRef(0); // cuándo cambió el peso por última vez
@@ -78,9 +81,46 @@ export default function ProduccionCarne({ quien, estiloBoton }: { quien?: string
 
   const kilos = conBascula ? peso : Number(kilosTexto);
   const loteElegido = abiertos.find((l) => l.id === loteId) || null;
+  // La carne seca no sale por peso: se cuentan bolsas chicas y grandes
+  const porBolsas = modo === "salida" && loteElegido?.destino === "carne_seca";
+  const nBolsas = (clave: string) => Math.max(0, Math.floor(Number(bolsas[clave] || 0)));
+  const kgCarneBolsas = BOLSAS_CARNE_SECA.reduce((a, b) => a + nBolsas(b.clave) * b.carne, 0);
+
+  async function guardarBolsas() {
+    setAviso(null);
+    if (!loteElegido) return setAviso({ tipo: "error", texto: "Escoge de qué lote salió." });
+    const total = BOLSAS_CARNE_SECA.reduce((a, b) => a + nBolsas(b.clave), 0);
+    if (total === 0) return setAviso({ tipo: "error", texto: "Pon cuántas bolsas salieron." });
+    const resumen = BOLSAS_CARNE_SECA.filter((b) => nBolsas(b.clave) > 0).map((b) => `${nBolsas(b.clave)} ${b.nombre.toLowerCase()}${nBolsas(b.clave) === 1 ? "" : "s"}`).join(" y ");
+    if (!window.confirm(`Vas a registrar ${resumen} de carne seca.\n\nSe suman solas al inventario.\n\n¿Es correcto?`)) return;
+    setGuardando(true);
+    const r = await api({ accion: "salida_bolsas", lote_id: loteElegido.id, cerrar, quien: quien || "", ...Object.fromEntries(BOLSAS_CARNE_SECA.map((b) => [b.clave, nBolsas(b.clave)])) });
+    setGuardando(false);
+    if (!r.ok) return setAviso({ tipo: "error", texto: String(r.data?.error || "No se pudo guardar.") });
+    recibir(r.data);
+    const l = [...((r.data.abiertos as Lote[]) || []), ...((r.data.terminados as Lote[]) || [])].find((x) => x.id === loteElegido.id);
+    setAviso({ tipo: "ok", texto: `Guardado: ${resumen}. Ya están en el inventario.${l && l.rendimiento !== null ? ` Entraron ${kg(l.kg_entrada)} de carne y salieron ${kg(l.kg_salida)} ya seca: rinde ${l.rendimiento}%.` : ""}` });
+    setBolsas({});
+    if (cerrar) setLoteId("");
+  }
   const loteDelDestino = abiertos.find((l) => l.destino === destino) || null;
 
+  async function convertirBolsas() {
+    setAviso(null);
+    const n = Math.max(0, Math.floor(Number(grandesAbiertas || 0)));
+    if (n === 0) return setAviso({ tipo: "error", texto: "Pon cuántas bolsas grandes abriste." });
+    if (!window.confirm(`Vas a registrar que abriste ${n} bolsa${n === 1 ? "" : "s"} grande${n === 1 ? "" : "s"} de carne seca para hacer ${n * CHICAS_POR_GRANDE} chicas.\n\nEl inventario se ajusta solo.\n\n¿Es correcto?`)) return;
+    setGuardando(true);
+    const r = await api({ accion: "convertir_bolsas", grandes: n, quien: quien || "" });
+    setGuardando(false);
+    if (!r.ok) return setAviso({ tipo: "error", texto: String(r.data?.error || "No se pudo guardar.") });
+    setAviso({ tipo: "ok", texto: `Listo: salieron ${n} grande${n === 1 ? "" : "s"} del inventario y entraron ${n * CHICAS_POR_GRANDE} chicas.` });
+    setGrandesAbiertas("");
+    setVerConversion(false);
+  }
+
   async function guardar() {
+    if (porBolsas) return guardarBolsas();
     setAviso(null);
     if (modo === "entrada" && !destino) return setAviso({ tipo: "error", texto: "Escoge para qué es la carne." });
     if (modo === "salida" && !loteId) return setAviso({ tipo: "error", texto: "Escoge de qué lote salió." });
@@ -115,7 +155,7 @@ export default function ProduccionCarne({ quien, estiloBoton }: { quien?: string
   }
 
   async function quitarPesada(p: Pesada) {
-    if (!window.confirm(`¿Quitar esta pesada?\n\n${p.tipo === "entrada" ? "Entró" : "Salió"} ${kg(p.kilos)} de ${p.producto}`)) return;
+    if (!window.confirm(Number(p.piezas || 0) > 0 ? `¿Quitar estas bolsas?\n\n${p.piezas} de ${p.producto}\n\nTambién se sacan del inventario.` : `¿Quitar esta pesada?\n\n${p.tipo === "entrada" ? "Entró" : "Salió"} ${kg(p.kilos)} de ${p.producto}`)) return;
     const r = await api({ accion: "quitar_pesada", pesada_id: p.id, quien: quien || "" });
     if (!r.ok) return setAviso({ tipo: "error", texto: String(r.data?.error || "No se pudo quitar.") });
     recibir(r.data);
@@ -138,7 +178,7 @@ export default function ProduccionCarne({ quien, estiloBoton }: { quien?: string
       <div style={{ fontSize: 12, color: C.muted, display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
         {l.pesadas.map((p) => (
           <span key={p.id} style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
-            {p.tipo === "entrada" ? "↓" : "↑"} {p.producto} {Number(p.kilos).toFixed(3)}
+            {p.tipo === "entrada" ? "↓" : "↑"} {p.producto} {Number(p.piezas || 0) > 0 ? `${p.piezas} bolsa${p.piezas === 1 ? "" : "s"} (${Number(p.kilos).toFixed(3)} kg de carne)` : Number(p.kilos).toFixed(3)}
             {sePuedeQuitar(p) && <button onClick={() => quitarPesada(p)} style={{ padding: "6px 10px", borderRadius: 8, border: `1px solid ${C.danger}`, background: "white", color: C.danger, fontWeight: 800, fontSize: 12, cursor: "pointer" }}>✕ Me equivoqué</button>}
           </span>
         ))}
@@ -191,6 +231,30 @@ export default function ProduccionCarne({ quien, estiloBoton }: { quien?: string
               </div>
             )}
 
+            {porBolsas && (
+              <div style={{ display: "grid", gap: 10 }}>
+                <b>2. ¿Cuántas bolsas salieron?</b>
+                <div style={{ fontSize: 14, color: C.muted }}>La carne seca no se pesa: cuenta las bolsas. Entran solas al inventario.</div>
+                {BOLSAS_CARNE_SECA.map((b) => (
+                  <label key={b.clave} style={{ display: "flex", gap: 10, alignItems: "center", background: "white", border: `1px solid ${C.line}`, borderRadius: 12, padding: 10 }}>
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontWeight: 800, fontSize: 16 }}>{b.nombre}</div>
+                      <div style={{ fontSize: 13, color: C.muted }}>{b.detalle}</div>
+                    </div>
+                    <input type="number" inputMode="numeric" min="0" step="1" value={bolsas[b.clave] || ""} onChange={(e) => setBolsas((x) => ({ ...x, [b.clave]: e.target.value }))} placeholder="0" style={{ width: 110, padding: 12, borderRadius: 12, border: `1px solid ${C.line}`, fontSize: 24, fontWeight: 900, textAlign: "center" }} />
+                  </label>
+                ))}
+                <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 15, fontWeight: 700 }}>
+                  <input type="checkbox" checked={cerrar} onChange={(e) => setCerrar(e.target.checked)} style={{ width: 22, height: 22 }} />
+                  Ya salió todo de este lote (si falta embolsar más, quítale la palomita)
+                </label>
+                {loteElegido && kgCarneBolsas > 0 && (
+                  <div style={{ fontSize: 14, color: C.muted }}>Entraron {kg(loteElegido.kg_entrada)} de carne. Con estas bolsas van {kg(loteElegido.kg_salida + kgCarneBolsas)} de carne ya seca: {((loteElegido.kg_salida + kgCarneBolsas) / Math.max(0.001, loteElegido.kg_entrada) * 100).toFixed(1)}% de rendimiento.</div>
+                )}
+              </div>
+            )}
+
+            {!porBolsas && (<>
             <div style={{ display: "grid", gap: 8 }}>
               <b>2. {modo === "entrada" ? "¿Qué carne mandas?" : "¿Qué producto salió?"}</b>
               {producto ? (
@@ -226,11 +290,28 @@ export default function ProduccionCarne({ quien, estiloBoton }: { quien?: string
               )}
             </div>
 
+            </>)}
+
             {aviso && <div style={{ padding: 12, borderRadius: 12, fontWeight: 800, background: aviso.tipo === "ok" ? "rgba(31,122,77,0.12)" : "rgba(179,38,30,0.10)", color: aviso.tipo === "ok" ? C.green : C.danger }}>{aviso.texto}</div>}
 
             <button onClick={guardar} disabled={guardando} style={{ padding: 16, borderRadius: 14, border: "none", background: C.primary, color: "white", fontWeight: 900, fontSize: 18, cursor: "pointer", opacity: guardando ? 0.6 : 1 }}>
-              {guardando ? "Guardando…" : modo === "entrada" ? "Guardar: se va a producción" : "Guardar: salió de producción"}
+              {guardando ? "Guardando…" : modo === "entrada" ? "Guardar: se va a producción" : porBolsas ? "Guardar bolsas: entran al inventario" : "Guardar: salió de producción"}
             </button>
+
+            <div style={{ background: "white", border: `1px solid ${C.line}`, borderRadius: 12, padding: 10, display: "grid", gap: 8 }}>
+              <button onClick={() => setVerConversion((v) => !v)} style={{ ...chip(verConversion), textAlign: "left" }}>🔄 Carne seca: abrí una bolsa grande para hacer chicas</button>
+              {verConversion && (
+                <>
+                  <div style={{ fontSize: 14, color: C.muted }}>Cada bolsa grande rinde {CHICAS_POR_GRANDE} chicas (350 g de carne y 5 sobres de salsa).</div>
+                  <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                    <span style={{ fontWeight: 800 }}>Grandes que abrí:</span>
+                    <input type="number" inputMode="numeric" min="0" step="1" value={grandesAbiertas} onChange={(e) => setGrandesAbiertas(e.target.value)} placeholder="0" style={{ width: 100, padding: 12, borderRadius: 12, border: `1px solid ${C.line}`, fontSize: 22, fontWeight: 900, textAlign: "center" }} />
+                    <span style={{ fontWeight: 800, color: C.green }}>= {Math.max(0, Math.floor(Number(grandesAbiertas || 0))) * CHICAS_POR_GRANDE} chicas</span>
+                  </div>
+                  <button onClick={convertirBolsas} disabled={guardando} style={{ padding: 14, borderRadius: 12, border: "none", background: C.green, color: "white", fontWeight: 900, fontSize: 16, cursor: "pointer", opacity: guardando ? 0.6 : 1 }}>Guardar conversión</button>
+                </>
+              )}
+            </div>
 
             {abiertos.length > 0 && (
               <div style={{ display: "grid", gap: 8 }}>

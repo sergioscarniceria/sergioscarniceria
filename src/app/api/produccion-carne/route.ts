@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { DESTINOS_PRODUCCION } from "@/lib/produccionCarne";
+import { DESTINOS_PRODUCCION, BOLSAS_CARNE_SECA, CHICAS_POR_GRANDE } from "@/lib/produccionCarne";
 
 /**
  * POST /api/produccion-carne — carne que va a producción y lo que regresa terminado.
@@ -12,12 +12,13 @@ import { DESTINOS_PRODUCCION } from "@/lib/produccionCarne";
  *  cerrar  → cerrar un lote sin más pesadas
  *  anular  → admin: anular un lote capturado por error
  *  quitar_pesada → quitar una pesada equivocada (cualquiera en los primeros 30 min; después solo admin)
+ *  salida_bolsas → carne seca: no se pesa, se cuentan bolsas chicas y grandes, y entran solas al inventario
  */
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const PESO_MIN = 0.05;
 
-type Pesada = { id: string; lote_id: string; tipo: string; producto: string; kilos: number; precio_venta: number | null; costo_compra: number | null; registrado_por: string | null; created_at: string };
+type Pesada = { id: string; lote_id: string; tipo: string; producto: string; kilos: number; piezas?: number | null; precio_venta: number | null; costo_compra: number | null; registrado_por: string | null; created_at: string };
 
 export async function POST(request: Request) {
   try {
@@ -61,7 +62,7 @@ export async function POST(request: Request) {
           terminado_por: l.terminado_por, terminado_at: l.terminado_at,
           kg_entrada: r3(kgEnt), kg_salida: r3(kgSal),
           rendimiento: kgEnt > 0 && kgSal > 0 ? r2((kgSal / kgEnt) * 100) : null,
-          pesadas: suyas.map((p) => ({ id: p.id, tipo: p.tipo, producto: p.producto, kilos: Number(p.kilos), registrado_por: p.registrado_por, created_at: p.created_at })),
+          pesadas: suyas.map((p) => ({ id: p.id, tipo: p.tipo, producto: p.producto, kilos: Number(p.kilos), piezas: p.piezas ?? null, registrado_por: p.registrado_por, created_at: p.created_at })),
           ...(esAdmin ? {
             valor_carne: r2(valor), valor_es_costo: conCosto,
             carne_por_kg: kgSal > 0 ? r2(valor / kgSal) : null,
@@ -72,6 +73,63 @@ export async function POST(request: Request) {
     }
 
     if (accion === "estado") return estado();
+
+    // Mueve el inventario de un producto que se cuenta por pieza y deja el movimiento anotado
+    async function moverInventario(nombre: string, piezas: number, tipo: "entrada" | "salida", nota: string) {
+      const { data: prod } = await sb.from("products").select("id, stock").ilike("name", nombre).limit(1).maybeSingle();
+      if (!prod) return false;
+      const antes = Number(prod.stock || 0);
+      const despues = tipo === "entrada" ? antes + piezas : antes - piezas;
+      const { error } = await sb.from("products").update({ stock: despues }).eq("id", prod.id);
+      if (error) return false;
+      await sb.from("inventory_movements").insert({
+        item_type: "complemento", item_id: prod.id, movement_type: tipo, quantity: piezas,
+        previous_stock: antes, new_stock: despues, notes: nota, created_by: quien,
+      });
+      return true;
+    }
+
+    // Abrir bolsas grandes de carne seca para rehacerlas en chicas: solo mueve inventario, no es producción nueva
+    if (accion === "convertir_bolsas") {
+      const grandes = Math.floor(Number(body?.grandes || 0));
+      if (!Number.isFinite(grandes) || grandes <= 0 || grandes > 500) return err("Pon cuántas bolsas grandes abriste.");
+      const chicas = grandes * CHICAS_POR_GRANDE;
+      const nota = `Conversión de carne seca: ${grandes} grande${grandes === 1 ? "" : "s"} → ${chicas} chicas`;
+      const ok1 = await moverInventario("Carne seca grande", grandes, "salida", nota);
+      if (!ok1) return err("No se pudo descontar la bolsa grande del inventario.", 500);
+      const ok2 = await moverInventario("Carne seca chica", chicas, "entrada", nota);
+      if (!ok2) {
+        await moverInventario("Carne seca grande", grandes, "entrada", "Se regresó: la conversión a chicas no se pudo completar");
+        return err("No se pudo sumar las bolsas chicas. No se movió nada.", 500);
+      }
+      return NextResponse.json({ success: true, convertido: { grandes, chicas } });
+    }
+
+    if (accion === "salida_bolsas") {
+      const loteId = String(body?.lote_id || "");
+      const { data: lote } = await sb.from("produccion_lotes").select("id, estado, destino").eq("id", loteId).maybeSingle();
+      if (!lote || lote.estado !== "abierto") return err("Ese lote ya está cerrado.");
+      if (lote.destino !== "carne_seca") return err("Solo la carne seca se registra por bolsas.");
+      const cuantas = BOLSAS_CARNE_SECA.map((b) => ({ ...b, n: Math.floor(Number(body?.[b.clave] || 0)) }));
+      if (cuantas.some((c) => !Number.isFinite(c.n) || c.n < 0 || c.n > 5000)) return err("Revisa el número de bolsas.");
+      if (cuantas.every((c) => c.n === 0)) return err("Pon cuántas bolsas salieron.");
+      for (const c of cuantas) {
+        if (c.n === 0) continue;
+        const { data: prod } = await sb.from("products").select("name, price, fixed_piece_price").ilike("name", c.producto).limit(1).maybeSingle();
+        if (!prod) return err(`No encuentro "${c.producto}" en el catálogo.`);
+        const { error: e3 } = await sb.from("produccion_pesadas").insert({
+          lote_id: loteId, tipo: "salida", producto: prod.name, kilos: r3(c.n * c.carne), piezas: c.n,
+          precio_venta: Number(prod.fixed_piece_price || prod.price || 0) || null, registrado_por: quien,
+        });
+        if (e3) return err("No se pudieron guardar las bolsas. Intenta de nuevo.", 500);
+        const ok = await moverInventario(prod.name as string, c.n, "entrada", `Producción de carne seca: ${c.n} ${c.nombre.toLowerCase()}${c.n === 1 ? "" : "s"}`);
+        if (!ok) return err(`Las bolsas se guardaron, pero no se pudo sumar "${prod.name}" al inventario. Avísale a Sergio.`, 500);
+      }
+      if (body?.cerrar === true) {
+        await sb.from("produccion_lotes").update({ estado: "terminado", terminado_por: quien, terminado_at: new Date().toISOString() }).eq("id", loteId).eq("estado", "abierto");
+      }
+      return estado();
+    }
 
     const kilos = Number(body?.kilos);
     const producto = String(body?.producto || "").trim().slice(0, 120);
@@ -120,12 +178,16 @@ export async function POST(request: Request) {
     }
 
     if (accion === "quitar_pesada") {
-      const { data: pes } = await sb.from("produccion_pesadas").select("id, lote_id, tipo, created_at, anulada").eq("id", String(body?.pesada_id || "")).maybeSingle();
+      const { data: pes } = await sb.from("produccion_pesadas").select("id, lote_id, tipo, created_at, anulada, producto, piezas").eq("id", String(body?.pesada_id || "")).maybeSingle();
       if (!pes || pes.anulada) return err("Esa pesada ya no está.");
       const minutos = (Date.now() - new Date(pes.created_at as string).getTime()) / 60000;
       if (!esAdmin && minutos > 30) return err("Ya pasó más de media hora. Pídele al administrador que la corrija.", 403);
       // No se borra: queda marcada como anulada, con quién y cuándo
       await sb.from("produccion_pesadas").update({ anulada: true, anulada_por: quien, anulada_at: new Date().toISOString() }).eq("id", pes.id);
+      // Si eran bolsas que ya habían entrado al inventario, se sacan otra vez
+      if (pes.tipo === "salida" && Number(pes.piezas || 0) > 0) {
+        await moverInventario(String(pes.producto), Number(pes.piezas), "salida", "Se quitó una salida de producción de carne seca capturada por error");
+      }
       const { data: quedan } = await sb.from("produccion_pesadas").select("tipo").eq("lote_id", pes.lote_id).eq("anulada", false);
       const hayEntrada = (quedan || []).some((q) => q.tipo === "entrada");
       const haySalida = (quedan || []).some((q) => q.tipo === "salida");
