@@ -15,7 +15,7 @@ import { enviarPorWhatsApp, textoTicket, textoPagare } from "@/lib/whatsappEnvio
 import { getCaja } from "@/lib/caja";
 import SelectorCaja from "@/components/SelectorCaja";
 import { puntosPorBloque, esEntregaADomicilio } from "@/lib/puntos";
-import { RecargaSaldoModal, PagoSaldoModal, CanjePuntosModal } from "@/components/SaldoCaja";
+import { RecargaSaldoModal, PagoSaldoModal, CanjePuntosModal, AdelantoModal, consultarAdelanto } from "@/components/SaldoCaja";
 import BolsaRegalo from "@/components/BolsaRegalo";
 
 // Regalos por puntos (1 punto = $1): los únicos productos por los que se cambian puntos.
@@ -314,6 +314,9 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
   const [puntosACanjear, setPuntosACanjear] = useState(0);
   // Saldo a favor: recarga y cobro con saldo
   const [showRecargaSaldo, setShowRecargaSaldo] = useState(false);
+  // Adelantos para pedidos futuros: registrar uno, y cuánto trae a favor el cliente del ticket abierto
+  const [showAdelanto, setShowAdelanto] = useState(false);
+  const [adelantoCliente, setAdelantoCliente] = useState<{ customerId: string; monto: number; detalle: string } | null>(null);
   const [showPagoSaldo, setShowPagoSaldo] = useState(false);
   // Venta manual pagada con saldo: el folio se aparta antes para que el cliente lo autorice
   const [pagoSaldoManual, setPagoSaldoManual] = useState<{ orderId: string; monto: number } | null>(null);
@@ -387,6 +390,21 @@ const [manualDiscountValue, setManualDiscountValue] = useState("");
   // Parte del pago mixto que sale del saldo a favor del cliente (la autoriza con su NIP)
   const [mixedSaldo, setMixedSaldo] = useState("");
   const [showSaldoMixto, setShowSaldoMixto] = useState(false);
+
+  // Al abrir un ticket con cliente, ver si dejó adelanto para descontárselo
+  useEffect(() => {
+    const cid = selectedTicket?.customer_id || null;
+    if (!cid || selectedTicket?.customer_name === "MOSTRADOR") { setAdelantoCliente(null); return; }
+    let vivo = true;
+    consultarAdelanto(cid).then((r) => {
+      if (!vivo) return;
+      if (!r || r.adelanto <= 0) { setAdelantoCliente(null); return; }
+      const detalle = r.lista.map((a) => `${a.concepto || "Adelanto"} (${new Date(a.created_at).toLocaleDateString("es-MX", { day: "numeric", month: "short", timeZone: "America/Mexico_City" })})`).join(" · ");
+      setAdelantoCliente({ customerId: cid, monto: r.adelanto, detalle });
+    });
+    return () => { vivo = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedTicket?.id, selectedTicket?.customer_id, showAdelanto]);
 
   // Reset edit mode cuando cambia el ticket seleccionado
   useEffect(() => {
@@ -3018,6 +3036,12 @@ if (cashError) {
           >
             💰 Recargar saldo
           </button>
+          <button
+            onClick={() => setShowAdelanto(true)}
+            style={{ ...tabButtonStyle, background: "white", color: COLORS.text }}
+          >
+            💵 Adelanto de pedido
+          </button>
         </div>
 
         {tab === "ticket" ? (
@@ -3774,6 +3798,33 @@ if (cashError) {
                             ))}
                           </div>
                         ))}
+                      </div>
+                    )}
+
+                    {/* Adelanto que el cliente ya dejó pagado para este pedido */}
+                    {adelantoCliente && selectedTicket?.customer_id === adelantoCliente.customerId && adelantoCliente.monto > 0 && !TICKET_CERRADO.has(String(selectedTicket.payment_status || "")) && (
+                      <div style={{ background: "rgba(31,122,77,0.10)", border: "2px solid #1f7a4d", borderRadius: 14, padding: 14, marginBottom: 12 }}>
+                        <div style={{ fontWeight: 900, fontSize: 17, color: "#1f5c3b" }}>💵 Este cliente dejó ${money(adelantoCliente.monto)} de adelanto</div>
+                        {adelantoCliente.detalle && <div style={{ fontSize: 14, color: "#1f5c3b", marginTop: 2 }}>{adelantoCliente.detalle}</div>}
+                        <button
+                          onClick={() => {
+                            if (!selectedTicket) return;
+                            if (extraTickets.length > 0) { alert("El adelanto se descuenta de un ticket a la vez. Quita los tickets extra."); return; }
+                            if (bloquearSiFaltaPeso()) return;
+                            const total = combinedFinalTotal();
+                            if (adelantoCliente.monto + 0.005 >= total) { setShowPagoSaldo(true); return; }
+                            // No alcanza para todo: se descuenta el adelanto y el resto se cobra normal
+                            setMixedEfectivo(""); setMixedTarjeta(""); setMixedTransferencia("");
+                            setMixedSaldo(String(adelantoCliente.monto));
+                            setShowMixedPay(true);
+                          }}
+                          disabled={saving}
+                          style={{ marginTop: 10, width: "100%", padding: "12px 14px", borderRadius: 12, border: "none", background: "#1f7a4d", color: "white", fontWeight: 800, fontSize: 15, cursor: "pointer" }}
+                        >
+                          {adelantoCliente.monto + 0.005 >= combinedFinalTotal()
+                            ? `Descontar adelanto: paga $0`
+                            : `Descontar adelanto y cobrar solo $${money(Math.max(0, combinedFinalTotal() - adelantoCliente.monto))}`}
+                        </button>
                       </div>
                     )}
 
@@ -5269,6 +5320,7 @@ if (cashError) {
         ) : null}
 
         {showRecargaSaldo && <RecargaSaldoModal clientes={customers} onClose={() => setShowRecargaSaldo(false)} />}
+        {showAdelanto && <AdelantoModal clientes={customers} cajera={cashierName} onClose={() => setShowAdelanto(false)} />}
         {canjePorAutorizar && selectedTicket?.customer_id && (
           <CanjePuntosModal
             customerId={selectedTicket.customer_id}

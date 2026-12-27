@@ -8,6 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getSupabaseClient } from "@/lib/supabase";
 import { getCaja } from "@/lib/caja";
+import { smartPrintTicket } from "@/lib/printer";
 
 type ClienteMin = { id: string; name: string };
 const C = { text: "#3b1c16", muted: "#7a5a52", line: "rgba(92,27,17,0.15)", primary: "#7b2218", green: "#1f7a4d", greenSoft: "#e8f3ec", danger: "#b3261e" };
@@ -26,6 +27,13 @@ async function api(body: Record<string, unknown>): Promise<{ ok: boolean; data: 
   } catch {
     return { ok: false, data: { error: "Sin conexión. Intenta de nuevo." } };
   }
+}
+
+/** Cuánto adelanto tiene disponible un cliente (lo que dejó pagado para un pedido futuro) */
+export async function consultarAdelanto(customerId: string): Promise<{ adelanto: number; lista: { concepto: string | null; disponible: number; created_at: string }[] } | null> {
+  const r = await api({ accion: "adelantos", customer_id: customerId });
+  if (!r.ok) return null;
+  return { adelanto: Number(r.data.adelanto || 0), lista: (r.data.lista as { concepto: string | null; disponible: number; created_at: string }[]) || [] };
 }
 
 /** Tarjeta de cliente leída por el lector: CLI-<uuid> (tolera teclados que cambian el guion) */
@@ -277,6 +285,115 @@ export function RecargaSaldoModal({ clientes, onClose }: { clientes: ClienteMin[
 }
 
 /**
+ * Adelanto para un pedido futuro: el cliente deja dinero hoy por algo que recoge después.
+ * Entra al corte de hoy, se le imprime su comprobante y al cobrar el pedido solo paga la diferencia.
+ */
+export function AdelantoModal({ clientes, cajera, onClose }: { clientes: ClienteMin[]; cajera?: string | null; onClose: () => void }) {
+  const [cliente, setCliente] = useState<ClienteMin | null>(null);
+  const [esNuevo, setEsNuevo] = useState(false);
+  const [nombre, setNombre] = useState("");
+  const [telefono, setTelefono] = useState("");
+  const [monto, setMonto] = useState("");
+  const [concepto, setConcepto] = useState("");
+  const [metodo, setMetodo] = useState<"efectivo" | "tarjeta" | "transferencia">("efectivo");
+  const [error, setError] = useState("");
+  const [guardando, setGuardando] = useState(false);
+  const [listo, setListo] = useState<{ nombre: string; monto: number; metodo: string; concepto: string; folio: string; total: number; aviso?: string } | null>(null);
+
+  const m = Math.round(Number(monto) * 100) / 100;
+  const hayCliente = Boolean(cliente) || esNuevo;
+
+  function imprimir(d: { nombre: string; monto: number; metodo: string; concepto: string; folio: string; total: number }) {
+    smartPrintTicket({
+      folio: `ADELANTO ${d.folio}`,
+      customerName: d.nombre,
+      cashier: cajera || null,
+      items: [{ product: `ADELANTO: ${d.concepto}`, quantity: 1, price: d.monto, sale_type: "pieza", is_fixed_price_piece: true, total: d.monto }],
+      subtotal: d.monto,
+      total: d.monto,
+      paymentMethod: d.metodo,
+      type: "cobro",
+      notes: `COMPROBANTE DE ADELANTO. No es venta: se descuenta al recoger tu pedido. Adelanto a tu favor: $${d.total.toLocaleString("es-MX")}. Consérvalo.`,
+    }).catch(() => { /* si no imprime, el adelanto ya quedó guardado */ });
+  }
+
+  async function guardar() {
+    if (guardando) return;
+    setError("");
+    if (!hayCliente) { setError("Escoge al cliente."); return; }
+    if (esNuevo && nombre.trim().length < 3) { setError("Escribe el nombre del cliente."); return; }
+    if (esNuevo && telefono.replace(/\D/g, "").length !== 10) { setError("Escribe su celular a 10 dígitos."); return; }
+    if (!m || m <= 0) { setError("Escribe cuánto deja de adelanto."); return; }
+    if (concepto.trim().length < 3) { setError("Escribe qué encargó y para cuándo."); return; }
+    const quien = cliente ? cliente.name : nombre.trim();
+    if (!window.confirm(`¿Registrar adelanto de ${pesos(m)} en ${metodo} de ${quien}?\n\nPor: ${concepto.trim()}\n\nEl dinero entra al corte de la Caja ${getCaja()}.`)) return;
+    setGuardando(true);
+    const r = await api({ accion: "adelanto", customer_id: cliente?.id, nuevo: esNuevo ? { nombre: nombre.trim(), telefono } : undefined, monto: m, metodo, caja: getCaja(), concepto: concepto.trim() });
+    setGuardando(false);
+    if (!r.ok) { setError(String(r.data.error || "No se pudo registrar el adelanto.")); return; }
+    const d = { nombre: String(r.data.nombre || quien), monto: m, metodo, concepto: concepto.trim(), folio: String(r.data.folio || ""), total: Number(r.data.adelanto_total || m), aviso: r.data.aviso ? String(r.data.aviso) : undefined };
+    setListo(d);
+    imprimir(d);
+  }
+
+  return (
+    <div style={overlay}>
+      <div style={caja}>
+        <div style={{ fontSize: 22, fontWeight: 900 }}>💵 Adelanto para un pedido</div>
+        {listo ? (
+          <>
+            <div style={{ background: C.greenSoft, borderRadius: 14, padding: 16, textAlign: "center" }}>
+              <div style={{ fontWeight: 800, color: "#1f5c3b" }}>Adelanto registrado · {listo.nombre}</div>
+              <div style={{ fontSize: 34, fontWeight: 900, color: "#1f5c3b", marginTop: 6 }}>{pesos(listo.monto)}</div>
+              <div style={{ fontSize: 15, color: "#1f5c3b", marginTop: 4 }}>{listo.concepto}</div>
+              <div style={{ fontSize: 14, color: "#1f5c3b", marginTop: 6, fontWeight: 700 }}>Ya entró al corte de hoy. Al cobrar su pedido se le descuenta solo.</div>
+            </div>
+            {listo.aviso && <div style={{ color: "#8a5a00", fontWeight: 700, fontSize: 14 }}>{listo.aviso}</div>}
+            <button onClick={() => imprimir(listo)} style={btn("#fff", C.text)}>🖨️ Volver a imprimir comprobante</button>
+            <button onClick={onClose} style={btn(C.primary)}>Cerrar</button>
+          </>
+        ) : !hayCliente ? (
+          <>
+            <ElegirCliente clientes={clientes} onElegir={(c) => { setCliente(c); setError(""); }} />
+            <button onClick={() => { setEsNuevo(true); setError(""); }} style={btn("#fff", C.text)}>➕ Es cliente nuevo</button>
+            {error && <div style={{ color: C.danger, fontWeight: 700, fontSize: 14 }}>{error}</div>}
+            <button onClick={onClose} style={btn("#fff", C.text)}>Cancelar</button>
+          </>
+        ) : (
+          <>
+            {cliente ? (
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                <div style={{ fontWeight: 800, fontSize: 18 }}>{cliente.name}</div>
+                <button onClick={() => setCliente(null)} style={{ ...btn("#fff", C.text), padding: "8px 12px", fontSize: 14 }}>Cambiar</button>
+              </div>
+            ) : (
+              <>
+                <input value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder="Nombre del cliente" style={input} autoFocus />
+                <input value={telefono} inputMode="numeric" onChange={(e) => setTelefono(e.target.value.replace(/\D/g, "").slice(0, 10))} placeholder="Celular (10 dígitos)" style={input} />
+                <button onClick={() => { setEsNuevo(false); setNombre(""); setTelefono(""); }} style={{ ...btn("#fff", C.text), padding: "8px 12px", fontSize: 14 }}>Mejor buscarlo en la lista</button>
+              </>
+            )}
+            <input type="number" inputMode="decimal" value={monto} onChange={(e) => setMonto(e.target.value)} placeholder="¿Cuánto deja de adelanto?" style={{ ...input, fontSize: 24, fontWeight: 800 }} />
+            <div style={{ display: "flex", gap: 8 }}>
+              {[200, 500, 1000].map((v) => <button key={v} onClick={() => setMonto(String(v))} style={{ ...btn("#fff", C.text), flex: 1 }}>{pesos(v)}</button>)}
+            </div>
+            <input value={concepto} onChange={(e) => setConcepto(e.target.value)} placeholder="¿Qué encargó y para cuándo? Ej. 1 cabeza para el sábado" style={input} />
+            <div style={{ display: "flex", gap: 8 }}>
+              {(["efectivo", "tarjeta", "transferencia"] as const).map((x) => (
+                <button key={x} onClick={() => setMetodo(x)} style={{ ...btn(metodo === x ? C.primary : "#fff", metodo === x ? "#fff" : C.text), flex: 1, fontSize: 14, textTransform: "capitalize" }}>{x}</button>
+              ))}
+            </div>
+            {error && <div style={{ color: C.danger, fontWeight: 700, fontSize: 14 }}>{error}</div>}
+            <button onClick={guardar} disabled={guardando} style={btn(C.green)}>{guardando ? "Guardando…" : "Registrar adelanto e imprimir comprobante"}</button>
+            <button onClick={onClose} style={btn("#fff", C.text)}>Cancelar</button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
  * Cobro con saldo: Caja pide autorización, el cliente la aprueba en su celular con su PIN y
  * entonces se cobra el ticket. Si el cobro no se completa, el saldo se regresa solo.
  */
@@ -292,7 +409,8 @@ export function PagoSaldoModal({
   onClose: () => void;
 }) {
   const [cliente, setCliente] = useState<ClienteMin | null>(null);
-  const [info, setInfo] = useState<{ saldo: number; tiene_pin: boolean } | null>(null);
+  const [info, setInfo] = useState<{ saldo: number; tiene_pin: boolean; adelanto: number } | null>(null);
+  const [porAdelanto, setPorAdelanto] = useState(false);
   const [solicitud, setSolicitud] = useState<string | null>(null);
   const [fase, setFase] = useState<"elegir" | "confirmar" | "esperando" | "cobrando" | "error">("elegir");
   const [error, setError] = useState("");
@@ -316,7 +434,7 @@ export function PagoSaldoModal({
     const r = await api({ accion: "consulta", customer_id: c.id });
     if (!r.ok) { setError(String(r.data.error || "No se pudo consultar el saldo.")); return; }
     setCliente(c);
-    setInfo({ saldo: Number(r.data.saldo || 0), tiene_pin: Boolean(r.data.tiene_pin) });
+    setInfo({ saldo: Number(r.data.saldo || 0), tiene_pin: Boolean(r.data.tiene_pin), adelanto: Number(r.data.adelanto || 0) });
     setFase("confirmar");
   }
 
@@ -327,6 +445,7 @@ export function PagoSaldoModal({
     if (!r.ok) { setError(String(r.data.error || "No se pudo pedir la autorización.")); return; }
     const id = String(r.data.solicitud_id);
     solicitudRef.current = id;
+    setPorAdelanto(Boolean(r.data.por_adelanto));
     setSolicitud(id);
     setFase("esperando");
   }
@@ -369,6 +488,8 @@ export function PagoSaldoModal({
   }, [fase, solicitud]);
 
   const alcanza = (info?.saldo || 0) >= monto;
+  // Lo cubre un adelanto que ya pagó en caja: no hace falta NIP ni clave
+  const cubreAdelanto = (info?.adelanto || 0) + 0.005 >= monto;
 
   return (
     <div style={overlay}>
@@ -389,13 +510,15 @@ export function PagoSaldoModal({
               <div style={{ fontSize: 32, fontWeight: 900, color: alcanza ? "#1f5c3b" : C.danger }}>{pesos(info.saldo)}</div>
               {!alcanza && <div style={{ fontSize: 14, fontWeight: 700, color: C.danger }}>No le alcanza para todo el ticket. Cierra esta ventana, entra a 🔀 Pago mixto y pon {pesos(info.saldo)} en “Saldo a favor del cliente”; el resto se cobra en efectivo, tarjeta o transferencia.</div>}
             </div>
-            {alcanza && !info.tiene_pin && <div style={{ fontSize: 14, color: "#8a5a00", fontWeight: 700 }}>Este cliente aún no tiene PIN de pagos. Lo puede crear en su celular (Mi cuenta) al autorizar, o autoriza el administrador con su clave.</div>}
+            {alcanza && cubreAdelanto && <div style={{ fontSize: 14, color: "#1f5c3b", fontWeight: 800 }}>Es adelanto que el cliente ya dejó pagado ({pesos(info.adelanto)}). No necesita NIP ni clave.</div>}
+            {alcanza && !cubreAdelanto && !info.tiene_pin && <div style={{ fontSize: 14, color: "#8a5a00", fontWeight: 700 }}>Este cliente aún no tiene PIN de pagos. Lo puede crear en su celular (Mi cuenta) al autorizar, o autoriza el administrador con su clave.</div>}
             {error && <div style={{ color: C.danger, fontWeight: 700, fontSize: 14 }}>{error}</div>}
-            {alcanza && <button onClick={pedir} style={btn(C.green)}>Pedir autorización al cliente</button>}
+            {alcanza && <button onClick={pedir} style={btn(C.green)}>{cubreAdelanto ? `Descontar ${pesos(monto)} de su adelanto` : "Pedir autorización al cliente"}</button>}
             <button onClick={onClose} style={btn("#fff", C.text)}>Cancelar</button>
           </>
         )}
-        {fase === "esperando" && (
+        {fase === "esperando" && porAdelanto && <div style={{ textAlign: "center", fontWeight: 800, padding: 20 }}>Descontando su adelanto…</div>}
+        {fase === "esperando" && !porAdelanto && (
           <>
             <div style={{ background: "#fff4d6", borderRadius: 14, padding: 16, textAlign: "center" }}>
               <div style={{ fontSize: 34 }}>📱</div>
