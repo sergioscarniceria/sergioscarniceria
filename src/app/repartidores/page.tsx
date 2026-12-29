@@ -14,6 +14,7 @@ type Order = {
   status: string | null;
   delivery_status: string | null;
   delivery_started_at?: string | null;
+  delivery_arrived_at?: string | null;
   delivered_at?: string | null;
   delivery_address?: string | null;
   delivery_driver?: string | null;
@@ -168,7 +169,7 @@ export default function RepartidoresPage() {
       const { data, error } = await supabase
         .from("orders")
         .select(`
-          id, customer_name, status, delivery_status, delivery_started_at,
+          id, customer_name, status, delivery_status, delivery_started_at, delivery_arrived_at,
           delivered_at, delivery_address, delivery_driver, delivery_date,
           delivery_notes, driver_notes, delivery_lat, delivery_lng, notes, created_at, payment_status, payment_method,
           customers ( phone, address, delivery_lat, delivery_lng )
@@ -186,7 +187,7 @@ export default function RepartidoresPage() {
         const { data: futurosData, error: futurosError } = await supabase
           .from("orders")
           .select(`
-          id, customer_name, status, delivery_status, delivery_started_at,
+          id, customer_name, status, delivery_status, delivery_started_at, delivery_arrived_at,
           delivered_at, delivery_address, delivery_driver, delivery_date,
           delivery_notes, driver_notes, delivery_lat, delivery_lng, notes, created_at, payment_status, payment_method,
           customers ( phone, address, delivery_lat, delivery_lng )
@@ -228,6 +229,7 @@ export default function RepartidoresPage() {
     const { error } = await supabase.from("orders").update({
       delivery_status: "en_camino",
       delivery_started_at: new Date().toISOString(),
+      delivery_arrived_at: null,
       delivery_driver: driverName.trim(),
     }).eq("id", order.id);
     if (error) { alert("Error al marcar en camino"); console.log(error); }
@@ -247,6 +249,15 @@ export default function RepartidoresPage() {
       }).in("id", pendientes.map((o) => o.id));
       if (error) { alert("La salida se registró, pero no se pudieron marcar los pedidos en camino. Márcalos abajo."); console.log(error); }
     }
+    await loadOrders(false);
+  }
+
+  // "Ya llegué": el cliente ve en la tienda en línea que el repartidor está afuera. No cambia nada más.
+  async function markLlegue(order: Order) {
+    setSavingId(order.id);
+    const { error } = await supabase.from("orders").update({ delivery_arrived_at: new Date().toISOString() }).eq("id", order.id).eq("delivery_status", "en_camino");
+    if (error) { alert("No se pudo avisar que ya llegaste. Intenta de nuevo."); console.log(error); }
+    setSavingId(null);
     await loadOrders(false);
   }
 
@@ -286,6 +297,7 @@ export default function RepartidoresPage() {
     await supabase.from("orders").update({
       delivery_status: "pendiente",
       delivery_started_at: null,
+      delivery_arrived_at: null,
       delivered_at: null,
       delivery_driver: null,
       delivery_notes: null,
@@ -742,6 +754,14 @@ export default function RepartidoresPage() {
                     )}
                     {isOnWay && (
                       <>
+                        {o.delivery_arrived_at ? (
+                          <div style={{ flexBasis: "100%", fontWeight: 800, fontSize: 14, color: C.info }}>📍 Ya avisaste que estás afuera</div>
+                        ) : (
+                          <button onClick={() => markLlegue(o)} disabled={savingId === o.id}
+                            style={{ ...btnPrimary(C.info, "#274760"), flexBasis: "100%", opacity: savingId === o.id ? 0.6 : 1 }}>
+                            📍 Ya llegué, estoy afuera
+                          </button>
+                        )}
                         <button onClick={() => markEntregado(o)} disabled={savingId === o.id}
                           style={{ ...btnPrimary(C.success, "#16603d"), flex: 1, opacity: savingId === o.id ? 0.6 : 1 }}>
                           Entregado

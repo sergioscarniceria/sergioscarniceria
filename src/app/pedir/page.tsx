@@ -1950,6 +1950,7 @@ function Acceso({ modo, logged, nombre, onCerrar, onSalir, onListo, onCuenta }: 
 
 type HistRow = OrderRow & {
   butcher_name?: string | null;
+  delivery_arrived_at?: string | null;
   source: string | null;
   payment_status: string | null;
   discount_amount: number | null;
@@ -1990,6 +1991,7 @@ function totalPedido(o: HistRow) {
 function etiquetaPedido(o: HistRow): { texto: string; fondo: string; color: string } {
   const azul = { fondo: C.primarySoft, color: C.primary };
   if (o.status === "cancelado" || o.payment_status === "cancelado") return { texto: "Cancelado", fondo: "#eee", color: "#666" };
+  if (o.delivery_status === "en_camino" && o.delivery_arrived_at) return { texto: "¡Ya está afuera!", fondo: C.green, color: "#fff" };
   if (o.delivery_status === "en_camino") return { texto: "En camino", ...azul };
   if (o.status === "nuevo" || o.status === "pendiente") return { texto: "Pendiente de preparación", fondo: C.amberSoft, color: C.amberText };
   if (o.status === "proceso") return { texto: "En preparación", ...azul };
@@ -2325,7 +2327,7 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
     setGuardandoClave(false);
   }
 
-  const SEL_PEDIDO = "id, created_at, status, delivery_status, delivery_date, source, payment_status, discount_amount, butcher_name, order_items(product, kilos, quantity, price, sale_type, is_fixed_price_piece)";
+  const SEL_PEDIDO = "id, created_at, status, delivery_status, delivery_arrived_at, delivery_date, source, payment_status, discount_amount, butcher_name, order_items(product, kilos, quantity, price, sale_type, is_fixed_price_piece)";
 
   useEffect(() => {
     if (customerId) cargar(customerId);
