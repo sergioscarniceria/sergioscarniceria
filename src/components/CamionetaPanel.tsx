@@ -4,7 +4,7 @@
  * Bitácora de la camioneta para el chofer: salir, regresar y cargar gasolina.
  * El kilometraje se pide solo al regresar; el de salida es el último que quedó registrado.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getSupabaseClient } from "@/lib/supabase";
 import { ordenarRuta, ubicar, ligaRutaGoogle } from "@/lib/rutaEntrega";
 
@@ -21,16 +21,30 @@ const TIPOS: { id: string; titulo: string; ayuda: string }[] = [
 const km = (n: number | null | undefined) => (n === null || n === undefined ? "—" : `${Number(n).toLocaleString("es-MX")} km`);
 const hora = (s: string) => new Date(s).toLocaleTimeString("es-MX", { timeZone: "America/Mexico_City", hour: "2-digit", minute: "2-digit" });
 
-async function api(body: Record<string, unknown>) {
+// sinRed = la petición no llegó al sistema (sin señal, o señal tan mala que no contestó en 12 s)
+async function api(body: Record<string, unknown>): Promise<{ ok: boolean; data: Record<string, unknown>; sinRed: boolean; status: number }> {
+  const corte = new AbortController();
+  const reloj = setTimeout(() => corte.abort(), 12000);
   try {
     const { data: ses } = await getSupabaseClient().auth.getSession();
-    const res = await fetch("/api/camioneta", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, access_token: ses.session?.access_token || "" }) });
+    const res = await fetch("/api/camioneta", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, access_token: ses.session?.access_token || "" }), signal: corte.signal });
     const data = await res.json().catch(() => ({}));
-    return { ok: res.ok && data?.success === true, data };
+    return { ok: res.ok && data?.success === true, data, sinRed: false, status: res.status };
   } catch {
-    return { ok: false, data: { error: "Sin conexión. Intenta de nuevo." } as Record<string, unknown> };
+    return { ok: false, data: { error: "Sin conexión. Intenta de nuevo." }, sinRed: true, status: 0 };
+  } finally {
+    clearTimeout(reloj);
   }
 }
+
+// ── Movimientos anotados sin señal ──
+// Se guardan en este teléfono con la hora en que pasaron y se mandan solos cuando vuelve la señal.
+type Pendiente = { cid: string; body: Record<string, unknown>; hecho_at: string; texto: string; error?: string };
+const CLAVE_COLA = "camioneta_pendientes_v1";
+const CLAVE_MAPA = "camioneta_salidas_v1"; // cid de una salida anotada sin señal → id del viaje ya registrado
+const leerJson = <T,>(clave: string, vacio: T): T => { try { const g = localStorage.getItem(clave); return g ? (JSON.parse(g) as T) : vacio; } catch { return vacio; } };
+const guardarJson = (clave: string, valor: unknown) => { try { localStorage.setItem(clave, JSON.stringify(valor)); } catch { /* sin almacenamiento */ } };
+const nuevoCid = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
 const overlay: React.CSSProperties = { position: "fixed", inset: 0, background: "rgba(0,0,0,0.55)", zIndex: 1200, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 };
 const caja: React.CSSProperties = { background: "#fff", borderRadius: 20, padding: 20, width: "100%", maxWidth: 420, maxHeight: "92vh", overflowY: "auto", display: "grid", gap: 12, color: C.text };
@@ -62,6 +76,50 @@ export default function CamionetaPanel({ chofer, pedidos = [], onSalidaConPedido
   const [aviso, setAviso] = useState("");
   const [guardando, setGuardando] = useState(false);
   const [confirmar, setConfirmar] = useState(false);
+  const [cola, setCola] = useState<Pendiente[]>([]);
+  const mandando = useRef(false);
+  const alSalir = useRef(onSalidaConPedidos);
+  alSalir.current = onSalidaConPedidos;
+
+  // Manda, en orden, lo que quedó guardado sin señal. Si sigue sin señal, se detiene y reintenta después.
+  async function mandarPendientes() {
+    if (mandando.current) return;
+    mandando.current = true;
+    let huboCambio = false;
+    try {
+      for (;;) {
+        const lista = leerJson<Pendiente[]>(CLAVE_COLA, []);
+        const p = lista.find((x) => !x.error);
+        if (!p) break;
+        const marcar = (error?: string) => {
+          const l = leerJson<Pendiente[]>(CLAVE_COLA, []);
+          const nueva = error ? l.map((x) => (x.cid === p.cid ? { ...x, error } : x)) : l.filter((x) => x.cid !== p.cid);
+          guardarJson(CLAVE_COLA, nueva); setCola(nueva); huboCambio = true;
+        };
+        const body: Record<string, unknown> = { ...p.body, hecho_at: p.hecho_at };
+        if (body.viaje_cid) {
+          // Regreso de una salida que también se anotó sin señal: necesita que la salida ya haya entrado
+          const viajeId = leerJson<Record<string, string>>(CLAVE_MAPA, {})[String(body.viaje_cid)];
+          if (!viajeId) { marcar("No se pudo registrar la salida de este viaje, así que el regreso tampoco."); continue; }
+          body.viaje_id = viajeId; delete body.viaje_cid;
+        }
+        const r = await api(body);
+        if (r.sinRed || r.status === 401 || r.status >= 500) break;
+        if (!r.ok) { marcar(String(r.data.error || "No se pudo guardar.")); continue; }
+        if (body.accion === "salir") {
+          const mapa = leerJson<Record<string, string>>(CLAVE_MAPA, {});
+          mapa[p.cid] = String(r.data.viaje_id || "");
+          guardarJson(CLAVE_MAPA, Object.fromEntries(Object.entries(mapa).slice(-20)));
+          const ids = Array.isArray(body.pedidos) ? (body.pedidos as string[]) : [];
+          if (ids.length > 0 && alSalir.current) { try { await alSalir.current(ids); } catch { /* se marca a mano */ } }
+        }
+        marcar();
+      }
+    } finally {
+      mandando.current = false;
+      if (huboCambio) cargar();
+    }
+  }
 
   async function cargar() {
     const r = await api({ accion: "estado" });
@@ -72,13 +130,26 @@ export default function CamionetaPanel({ chofer, pedidos = [], onSalidaConPedido
     setVehiculoId((actual) => actual || vs[0]?.id || "");
   }
   useEffect(() => {
-    cargar();
-    const t = setInterval(cargar, 30000);
-    return () => clearInterval(t);
+    setCola(leerJson<Pendiente[]>(CLAVE_COLA, []));
+    cargar(); mandarPendientes();
+    const t = setInterval(() => { cargar(); mandarPendientes(); }, 30000);
+    const alVolver = () => { mandarPendientes(); };
+    window.addEventListener("online", alVolver);
+    return () => { clearInterval(t); window.removeEventListener("online", alVolver); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const vehiculo = vehiculos.find((v) => v.id === vehiculoId) || vehiculos[0];
-  const abierto = vehiculo ? abiertos.find((a) => a.vehiculo_id === vehiculo.id) : undefined;
+  const abiertoSistema = vehiculo ? abiertos.find((a) => a.vehiculo_id === vehiculo.id) : undefined;
+  // Lo anotado sin señal también cuenta para lo que se ve en pantalla
+  // Salida guardada en el teléfono que todavía no tiene su regreso anotado (puede haber varios viajes en cola)
+  const salidaLocal = vehiculo ? [...cola].reverse().find((p) => !p.error && p.body.accion === "salir" && p.body.vehiculo_id === vehiculo.id && !cola.some((r) => !r.error && r.body.accion === "regresar" && r.body.viaje_cid === p.cid)) : undefined;
+  const regresoLocal = abiertoSistema ? cola.find((p) => !p.error && p.body.accion === "regresar" && p.body.viaje_id === abiertoSistema.id) : undefined;
+  const abierto: Abierto | undefined = (regresoLocal ? undefined : abiertoSistema) ?? (salidaLocal && vehiculo ? {
+    id: `local:${salidaLocal.cid}`, vehiculo_id: vehiculo.id, chofer: String(salidaLocal.body.chofer || chofer), tipo: String(salidaLocal.body.tipo || "reparto"),
+    motivo: (salidaLocal.body.motivo as string) || null, salida_at: salidaLocal.hecho_at, km_inicio: vehiculo.km_actual, pedidos: (salidaLocal.body.pedidos as string[]) || [],
+  } : undefined);
+  const esLocal = !!abierto && abierto.id.startsWith("local:");
 
   // Ruta del viaje abierto: los pedidos palomeados, en el orden sugerido (o el que el chofer acomodó)
   const claveOrden = abierto ? `ruta_${abierto.id}` : "";
@@ -104,7 +175,7 @@ export default function CamionetaPanel({ chofer, pedidos = [], onSalidaConPedido
     [ids[i], ids[j]] = [ids[j], ids[i]];
     setOrdenManual(ids);
     try { localStorage.setItem(claveOrden, JSON.stringify(ids)); } catch { /* sin almacenamiento */ }
-    if (abierto) {
+    if (abierto && !esLocal) {
       setAbiertos((l) => l.map((a) => (a.id === abierto.id ? { ...a, orden_manual: ids, orden_por: chofer || a.chofer } : a)));
       api({ accion: "ruta_orden", viaje_id: abierto.id, orden: ids, quien: chofer });
     }
@@ -122,11 +193,50 @@ export default function CamionetaPanel({ chofer, pedidos = [], onSalidaConPedido
     setElegidos(pedidos.filter((p) => p.enCamino && p.repartidor === chofer.trim()).map((p) => p.id));
     setModal(cual);
   }
+  // Guarda el movimiento en este teléfono con la hora de ahorita, para mandarlo cuando vuelva la señal
+  function encolar(body: Record<string, unknown>, texto: string) {
+    const limpio = { ...body }; delete limpio.clave; delete limpio.confirmar;
+    const nueva = [...leerJson<Pendiente[]>(CLAVE_COLA, []), { cid: nuevoCid(), body: limpio, hecho_at: new Date().toISOString(), texto }];
+    guardarJson(CLAVE_COLA, nueva); setCola(nueva);
+    setModal(null); setAviso("📵 Sin señal: quedó guardado en este teléfono con la hora de ahorita. Se manda solo cuando vuelva la señal."); setTimeout(() => setAviso(""), 9000);
+  }
+  function quitarPendiente(cid: string) {
+    const nueva = leerJson<Pendiente[]>(CLAVE_COLA, []).filter((x) => x.cid !== cid && x.body.viaje_cid !== cid);
+    guardarJson(CLAVE_COLA, nueva); setCola(nueva);
+  }
+  const TEXTO_PENDIENTE: Record<string, string> = { salir: "Salida", regresar: "Regreso", carga: "Carga de gasolina" };
+
   async function enviar(body: Record<string, unknown>, listo: string) {
     if (guardando) return;
+    const accion = String(body.accion);
+    const sePuedeGuardar = ["salir", "regresar", "carga"].includes(accion) && !vehiculo?.solo_admin;
+    const texto = `${TEXTO_PENDIENTE[accion] || accion} · ${String(body.chofer || abierto?.chofer || chofer)}`;
+    // Viaje cuya salida sigue guardada en el teléfono: el sistema todavía no lo conoce
+    if (typeof body.viaje_id === "string" && body.viaje_id.startsWith("local:")) {
+      const cid = body.viaje_id.slice(6);
+      if (accion === "cancelar_salida") { quitarPendiente(cid); setModal(null); setAviso("Salida borrada."); setTimeout(() => setAviso(""), 6000); return; }
+      const fin = Number(body.km_fin); const ini = Number(abierto?.km_inicio || 0);
+      if (!Number.isFinite(fin) || fin <= 0) { setError("Escribe el kilometraje que marca el tablero."); return; }
+      if (fin < ini) { setError(`El tablero no puede marcar menos que al salir (${ini.toLocaleString("es-MX")} km). Revisa el número.`); return; }
+      const sinId: Record<string, unknown> = { ...body, viaje_cid: cid }; delete sinId.viaje_id;
+      encolar(sinId, texto); mandarPendientes();
+      return;
+    }
     setGuardando(true); setError("");
     const r = await api({ ...body, confirmar });
     setGuardando(false);
+    if (r.sinRed && sePuedeGuardar) {
+      if (accion === "regresar") {
+        const fin = Number(body.km_fin); const ini = Number(abierto?.km_inicio || 0);
+        if (!Number.isFinite(fin) || fin <= 0) { setError("Escribe el kilometraje que marca el tablero."); return; }
+        if (fin < ini) { setError(`El tablero no puede marcar menos que al salir (${ini.toLocaleString("es-MX")} km). Revisa el número.`); return; }
+      }
+      if (accion === "salir" && String(body.tipo) !== "reparto" && String(body.motivo || "").trim().length < 3) { setError("Escribe a qué vas (el motivo del viaje)."); return; }
+      if (accion === "salir" && vehiculo?.km_actual === null) { setError("Sin señal no se puede registrar la primera salida de esta camioneta. Intenta cuando tengas señal."); return; }
+      if (accion === "carga" && !(Number(body.monto) > 0 && Number(body.km) > 0)) { setError("Escribe cuánto dinero cargaste y el kilometraje del tablero."); return; }
+      encolar(body, texto);
+      return;
+    }
     if (!r.ok) {
       setError(String(r.data.error || "No se pudo guardar."));
       if (r.data.pide_confirmar) setConfirmar(true);
@@ -155,10 +265,30 @@ export default function CamionetaPanel({ chofer, pedidos = [], onSalidaConPedido
       </div>
       {abierto && (
         <div style={{ background: C.amber, borderRadius: 12, padding: 12, fontWeight: 700, color: C.text }}>
-          Anda fuera desde las {hora(abierto.salida_at)} · {abierto.chofer} · {TIPOS.find((t) => t.id === abierto.tipo)?.titulo}{abierto.motivo ? ` · ${abierto.motivo}` : ""}{abierto.tipo === "reparto" ? ` · ${(abierto.pedidos || []).length} pedidos` : ""}
+          {esLocal ? "📵 " : ""}Anda fuera desde las {hora(abierto.salida_at)} · {abierto.chofer} · {TIPOS.find((t) => t.id === abierto.tipo)?.titulo}{abierto.motivo ? ` · ${abierto.motivo}` : ""}{abierto.tipo === "reparto" ? ` · ${(abierto.pedidos || []).length} pedidos` : ""}
         </div>
       )}
       {aviso && <div style={{ color: C.green, fontWeight: 800 }}>{aviso}</div>}
+      {cola.length > 0 && (
+        <div style={{ background: "#eef3f8", border: "1.5px solid #355c7d", borderRadius: 12, padding: 12, display: "grid", gap: 6, color: C.text }}>
+          <div style={{ fontWeight: 900 }}>📵 Guardado en este teléfono, falta mandarlo ({cola.length})</div>
+          {cola.map((p) => (
+            <div key={p.cid} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 14 }}>
+              <span>
+                <b>{p.texto}</b> · {hora(p.hecho_at)}
+                {p.error ? <div style={{ color: C.danger, fontWeight: 700 }}>No entró: {p.error} Avisa en caja.</div> : null}
+              </span>
+              {p.error ? <button onClick={() => quitarPendiente(p.cid)} style={{ ...btn("#fff", C.danger), padding: "6px 10px", fontSize: 13 }}>Quitar</button> : null}
+            </div>
+          ))}
+          {cola.some((p) => !p.error) && (
+            <>
+              <div style={{ fontSize: 13, color: C.muted }}>Se manda solo cuando vuelva la señal. No cierres esta página.</div>
+              <button onClick={() => mandarPendientes()} style={{ ...btn("#355c7d"), padding: "10px 12px", fontSize: 14 }}>Mandar ahora</button>
+            </>
+          )}
+        </div>
+      )}
       {abierto?.tipo === "reparto" && paradas.length > 0 && (
         <button onClick={() => setVerRuta(!verRuta)} style={btn(verRuta ? "#fff" : "#355c7d", verRuta ? C.text : "#fff")}>
           {verRuta ? "Ocultar ruta" : `🧭 En ruta · faltan ${faltan.length} de ${paradas.length}`}

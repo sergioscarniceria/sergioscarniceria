@@ -29,6 +29,14 @@ export async function POST(request: Request) {
     const accion = String(body?.accion || "estado");
     const chofer = String(body?.chofer || "").trim().slice(0, 60);
     const err = (m: string, s = 400) => NextResponse.json({ error: m }, { status: s });
+    // Movimientos anotados sin señal: el teléfono los guarda y los manda después con la hora en que
+    // de verdad pasaron. Solo se acepta una hora de las últimas 36 h y que no sea del futuro.
+    const hechoAt = (() => {
+      const t = Date.parse(String(body?.hecho_at || ""));
+      if (!Number.isFinite(t)) return null;
+      const ahora = Date.now();
+      return t <= ahora + 2 * 60 * 1000 && t >= ahora - 36 * 3600 * 1000 ? new Date(Math.min(t, ahora)).toISOString() : null;
+    })();
 
     if (accion === "estado") {
       const [{ data: vehiculos }, { data: abiertos }] = await Promise.all([
@@ -103,13 +111,27 @@ export async function POST(request: Request) {
       }
       const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
       const pedidos = tipo === "reparto" && Array.isArray(body?.pedidos) ? Array.from(new Set((body.pedidos as unknown[]).map(String).filter((x) => uuid.test(x)))).slice(0, 80) : [];
-      const { data, error } = await sb.from("vehiculo_viajes").insert({ vehiculo_id: v.id, chofer: quienManeja, tipo, motivo: motivo || null, km_inicio: kmInicio, pedidos }).select("id").single();
+      if (hechoAt) {
+        // Si el teléfono reintenta el mismo envío (se cortó la respuesta), no se duplica la salida
+        const { data: ya } = await sb.from("vehiculo_viajes").select("id, km_inicio").eq("vehiculo_id", v.id).eq("chofer", quienManeja).eq("salida_at", hechoAt).eq("anulado", false).maybeSingle();
+        if (ya) return NextResponse.json({ success: true, viaje_id: ya.id, km_inicio: Number(ya.km_inicio) });
+        // O la salida sí había entrado y solo se perdió la respuesta por la mala señal: es el mismo viaje
+        const { data: abiertoYa } = await sb.from("vehiculo_viajes").select("id, km_inicio, chofer, salida_at").eq("vehiculo_id", v.id).is("regreso_at", null).eq("anulado", false).maybeSingle();
+        if (abiertoYa && abiertoYa.chofer === quienManeja && Math.abs(Date.parse(String(abiertoYa.salida_at)) - Date.parse(hechoAt)) < 3 * 60 * 1000) {
+          return NextResponse.json({ success: true, viaje_id: abiertoYa.id, km_inicio: Number(abiertoYa.km_inicio) });
+        }
+      }
+      const { data, error } = await sb.from("vehiculo_viajes").insert({ vehiculo_id: v.id, chofer: quienManeja, tipo, motivo: motivo || null, km_inicio: kmInicio, pedidos, ...(hechoAt ? { salida_at: hechoAt } : {}) }).select("id").single();
       if (error || !data) return err(/duplicate|unique/i.test(error?.message || "") ? "La camioneta ya tiene una salida abierta. Primero hay que registrar el regreso." : "No se pudo registrar la salida.");
       return NextResponse.json({ success: true, viaje_id: data.id, km_inicio: kmInicio });
     }
 
     if (accion === "regresar" || accion === "cancelar_salida") {
-      const { data: viaje } = await sb.from("vehiculo_viajes").select("id, vehiculo_id, km_inicio, regreso_at, anulado").eq("id", String(body?.viaje_id || "")).maybeSingle();
+      const { data: viaje } = await sb.from("vehiculo_viajes").select("id, vehiculo_id, km_inicio, km_fin, salida_at, regreso_at, anulado").eq("id", String(body?.viaje_id || "")).maybeSingle();
+      // Reintento de un regreso anotado sin señal que sí había entrado: se da por bueno, no se duplica
+      if (viaje && !viaje.anulado && viaje.regreso_at && hechoAt && accion === "regresar" && Number(viaje.km_fin) === num(body?.km_fin)) {
+        return NextResponse.json({ success: true, km: r2(Number(viaje.km_fin) - Number(viaje.km_inicio || 0)) });
+      }
       if (!viaje || viaje.anulado || viaje.regreso_at) return err("Esa salida ya estaba cerrada.");
       if (accion === "cancelar_salida") {
         await sb.from("vehiculo_viajes").update({ anulado: true, anulado_por: chofer || meta.app_name || "chofer" }).eq("id", viaje.id);
@@ -122,7 +144,8 @@ export async function POST(request: Request) {
       if (kmFin - kmInicio > 600 && body?.confirmar !== true) {
         return NextResponse.json({ error: `Eso serían ${Math.round(kmFin - kmInicio)} km en un solo viaje. ¿Está bien el número?`, pide_confirmar: true }, { status: 409 });
       }
-      await sb.from("vehiculo_viajes").update({ km_fin: kmFin, regreso_at: new Date().toISOString() }).eq("id", viaje.id);
+      const regresoAt = hechoAt && viaje.salida_at && Date.parse(hechoAt) >= Date.parse(String(viaje.salida_at)) ? hechoAt : new Date().toISOString();
+      await sb.from("vehiculo_viajes").update({ km_fin: kmFin, regreso_at: regresoAt }).eq("id", viaje.id);
       await sb.from("vehiculos").update({ km_actual: kmFin }).eq("id", viaje.vehiculo_id);
       return NextResponse.json({ success: true, km: r2(kmFin - kmInicio) });
     }
@@ -142,7 +165,11 @@ export async function POST(request: Request) {
       if (actual !== null && km - actual > 600 && body?.confirmar !== true) {
         return NextResponse.json({ error: `Eso serían ${Math.round(km - actual)} km desde el último registro. ¿Está bien el número?`, pide_confirmar: true }, { status: 409 });
       }
-      const { error } = await sb.from("vehiculo_cargas").insert({ vehiculo_id: v.id, chofer, monto: r2(monto), litros: Number.isFinite(litros) && litros > 0 ? r2(litros) : null, km });
+      if (hechoAt) {
+        const { data: ya } = await sb.from("vehiculo_cargas").select("id").eq("vehiculo_id", v.id).eq("chofer", chofer).eq("created_at", hechoAt).eq("anulado", false).maybeSingle();
+        if (ya) return NextResponse.json({ success: true });
+      }
+      const { error } = await sb.from("vehiculo_cargas").insert({ vehiculo_id: v.id, chofer, monto: r2(monto), litros: Number.isFinite(litros) && litros > 0 ? r2(litros) : null, km, ...(hechoAt ? { created_at: hechoAt } : {}) });
       if (error) return err("No se pudo guardar la carga.");
       // El kilometraje de la camioneta solo avanza aquí si no hay un viaje abierto (el viaje lo cierra el regreso)
       const { data: abierto } = await sb.from("vehiculo_viajes").select("id").eq("vehiculo_id", v.id).is("regreso_at", null).eq("anulado", false).maybeSingle();
