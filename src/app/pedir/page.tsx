@@ -17,6 +17,21 @@ import MapaUbicacion, { type Punto } from "@/components/MapaUbicacion";
 import { getSupabaseClient } from "@/lib/supabase";
 import { promoTriplePuntosActiva, PROMO_TRIPLE_PUNTOS, PROMO_TRIPLE_HASTA } from "@/lib/puntos";
 import { RECIPES, type Recipe } from "@/lib/recetas";
+import { Alfa_Slab_One, Archivo, Courier_Prime } from "next/font/google";
+import RastreoPedido, { AvisoRastreo, esRastreable, pasoActual, esRecoger, type PedidoRastreo } from "@/components/RastreoPedido";
+
+// Misma letra que la portada: rótulo para títulos, Archivo para texto y ticket para los números
+const fSlab = Alfa_Slab_One({ weight: "400", subsets: ["latin"], variable: "--font-slab", display: "swap" });
+const fArchivo = Archivo({ subsets: ["latin"], variable: "--font-archivo", display: "swap" });
+const fTicket = Courier_Prime({ weight: ["400", "700"], subsets: ["latin"], variable: "--font-ticket", display: "swap" });
+const SLAB = "var(--font-slab), Georgia, serif";
+const TICKET = "var(--font-ticket), 'Courier New', monospace";
+const TINTA = "#2A0E0A";
+const MAIZ = "#F6C445";
+const PAPEL = "#FFF8E7";
+// Borde grueso y sombra dura, como los botones de la portada
+const rotulo = (fondo: string, color: string): React.CSSProperties => ({ background: fondo, color, border: `3px solid ${TINTA}`, borderRadius: 4, boxShadow: `4px 4px 0 ${TINTA}` });
+const SEL_RASTREO = "id, created_at, status, delivery_status, delivery_started_at, delivery_arrived_at, delivered_at, delivery_driver, delivery_address, butcher_name, payment_status";
 
 type Product = {
   id: string;
@@ -78,20 +93,20 @@ type Zona = "recoger" | "ezequiel" | "tequisquiapan" | "sanjuan" | "cadereyta" |
 type Pago = "tienda" | "transferencia" | "mercadopago";
 
 const C = {
-  bg: "#f7f1e8",
-  soft: "#fbf8f3",
+  bg: "#FFF8E7",
+  soft: "#FFFCF3",
   card: "#ffffff",
-  line: "rgba(92,27,17,0.12)",
-  text: "#3b1c16",
-  muted: "#7a5a52",
+  line: "rgba(42,14,10,0.30)",
+  text: "#2A0E0A",
+  muted: "#6b4a42",
   primary: "#7b2218",
-  primarySoft: "#fbeee9",
-  green: "#1f7a4d",
+  primarySoft: "#FCEBB6",
+  green: "#2E7A4B",
   greenSoft: "#e8f3ec",
   amberSoft: "#fff4e0",
   amberLine: "#e8c48a",
   amberText: "#6b4206",
-  photo: "#e9d8c4",
+  photo: "#F3B3A6",
 };
 
 const TEL_CARNICERIA = "4411185767";
@@ -370,6 +385,7 @@ export default function PedirPage() {
   const [esMayoreo, setEsMayoreo] = useState(false);
   const [direccionGuardada, setDireccionGuardada] = useState("");
   const [pedidosApp, setPedidosApp] = useState<OrderRow[]>([]);
+  const [rastreo, setRastreo] = useState<PedidoRastreo | null>(null);
 
   const [vista, setVista] = useState<"inicio" | "carrito" | "pedidos" | "cuenta" | "recetas" | "promos" | "regalos" | "listo">("inicio");
   const [categoria, setCategoria] = useState<string | null>(null);
@@ -594,6 +610,29 @@ export default function PedirPage() {
     setPedidosApp((ords as OrderRow[]) || []);
   }
 
+  // ── rastreo del pedido en curso (solo lectura; se refresca cada 45 s)
+  useEffect(() => {
+    if (!customerId) { setRastreo(null); return; }
+    let vivo = true;
+    const leer = async () => {
+      try {
+        const { data } = await supabase.from("orders").select(SEL_RASTREO).eq("customer_id", customerId).neq("status", "cancelado").not("source", "in", "(mostrador,caja_manual)")
+          .gte("created_at", new Date(Date.now() - 48 * 3600 * 1000).toISOString()).order("created_at", { ascending: false }).limit(5);
+        if (!vivo) return;
+        const lista = ((data as unknown as PedidoRastreo[]) || []).filter(esRastreable);
+        // Primero el que sigue en curso; si no hay, el que se acaba de entregar
+        const ultimoPaso = (x: PedidoRastreo) => (esRecoger(x) ? 3 : 5);
+        setRastreo(lista.find((x) => pasoActual(x) < ultimoPaso(x)) || lista[0] || null);
+      } catch {
+        // El rastreo nunca debe estorbar la compra
+      }
+    };
+    leer();
+    const t = setInterval(leer, 45000);
+    return () => { vivo = false; clearInterval(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customerId, vista]);
+
   // ── precios y catálogo
   const porNombre = useMemo(() => {
     const m = new Map<string, Product>();
@@ -675,6 +714,7 @@ export default function PedirPage() {
   }, [products, busqueda, categoria, esMayoreo]);
 
   const ultimoPedido = pedidosApp[0];
+  const kilosBolsa = cart.reduce((a, l) => a + (l.fixed ? 0 : l.qty), 0);
   const lealtad = lealtadDe(pedidosApp);
   const pedidosParaLealtad = lealtad.n;
   // El regalo de pastor es solo en el primer pedido; la lealtad se lleva con puntos.
@@ -967,46 +1007,55 @@ export default function PedirPage() {
 
   // ───────────────────────── UI ─────────────────────────
 
-  const wrap: React.CSSProperties = { maxWidth: 560, margin: "0 auto", minHeight: "100vh", background: C.bg, color: C.text, fontFamily: "system-ui, -apple-system, 'Segoe UI', sans-serif", paddingBottom: 150 };
-  const h2: React.CSSProperties = { margin: 0, fontSize: 20, fontWeight: 800 };
+  const wrap: React.CSSProperties = { maxWidth: 560, margin: "0 auto", minHeight: "100vh", background: C.bg, color: C.text, fontFamily: "var(--font-archivo), system-ui, -apple-system, 'Segoe UI', sans-serif", paddingBottom: 150 };
+  const h2: React.CSSProperties = { margin: 0, fontSize: 24, fontWeight: 400, color: C.primary };
   const chip = (on: boolean): React.CSSProperties => ({
     minHeight: 40,
     padding: "0 14px",
-    borderRadius: 20,
-    border: on ? `2px solid ${C.primary}` : `1px solid ${C.line}`,
-    background: on ? C.primarySoft : C.card,
-    color: on ? C.primary : C.text,
-    fontWeight: on ? 700 : 500,
+    borderRadius: 4,
+    border: `3px solid ${TINTA}`,
+    background: on ? C.primary : PAPEL,
+    color: on ? PAPEL : C.text,
+    fontWeight: 800,
     fontSize: 14,
     cursor: "pointer",
     whiteSpace: "nowrap",
   });
-  const btnPrimario: React.CSSProperties = { width: "100%", minHeight: 56, borderRadius: 28, border: 0, background: C.primary, color: "#fff", fontSize: 16, fontWeight: 800, cursor: "pointer" };
+  const btnPrimario: React.CSSProperties = { width: "100%", minHeight: 56, ...rotulo(MAIZ, TINTA), boxShadow: "none", fontSize: 16, fontWeight: 800, cursor: "pointer" };
 
   return (
-    <div style={{ background: C.bg, minHeight: "100vh" }}>
+    <div className={`tp ${fSlab.variable} ${fArchivo.variable} ${fTicket.variable}`} style={{ background: "#3a0e09", minHeight: "100vh" }}>
+      {/* Mismo concepto que la portada. Solo apariencia: esquinas rectas y letra de rótulo en títulos. */}
+      <style>{`
+        .tp h1, .tp h2 { font-family: ${SLAB}; font-weight: 400 !important; letter-spacing: -0.01em; line-height: 1.05; }
+        .tp button, .tp input, .tp select, .tp textarea { font-family: inherit; }
+        .tp [style*="border-radius"] { border-radius: 4px !important; }
+        .tp .redondo { border-radius: 50% !important; }
+        .tp button:focus-visible, .tp a:focus-visible, .tp input:focus-visible { outline: 3px solid ${TINTA}; outline-offset: 2px; }
+        .tp .riel-tp { scrollbar-width: none; } .tp .riel-tp::-webkit-scrollbar { display: none; }
+      `}</style>
       <div style={wrap}>
         {/* Encabezado */}
-        <header style={{ position: "sticky", top: 0, zIndex: 20, background: C.soft, borderBottom: `1px solid ${C.line}` }}>
+        <header style={{ position: "sticky", top: 0, zIndex: 20, background: MAIZ, borderBottom: `3px solid ${TINTA}` }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 16px" }}>
             <button onClick={() => { setVista("inicio"); setCategoria(null); setBusqueda(""); }} style={{ border: 0, background: "none", padding: 0, cursor: "pointer", display: "flex", alignItems: "center", gap: 8 }} aria-label="Inicio">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/logo-sm.png" alt="Sergio's Carnicería" style={{ height: 40, width: "auto" }} />
+              <img src="/logo-sm.png" alt="Sergio's Carnicería" style={{ height: 44, width: "auto" }} />
             </button>
             {userId ? (
-              <button onClick={() => { setVista("cuenta"); window.scrollTo(0, 0); }} style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44, padding: "0 12px 0 6px", borderRadius: 22, border: `1px solid ${C.line}`, background: C.card, cursor: "pointer", color: C.text }}>
+              <button onClick={() => { setVista("cuenta"); window.scrollTo(0, 0); }} style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44, padding: "0 12px 0 6px", borderRadius: 4, border: `3px solid ${TINTA}`, background: PAPEL, cursor: "pointer", color: C.text }}>
                 <span style={{ width: 32, height: 32, borderRadius: 16, background: C.primary, color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 800 }}>{(nombre || "?").charAt(0).toUpperCase()}</span>
-                <span style={{ fontSize: 14, fontWeight: 600 }}>{nombre || "Mi cuenta"}</span>
+                <span style={{ fontSize: 14, fontWeight: 700 }}>{nombre || "Mi cuenta"}</span>
               </button>
             ) : (
-              <button onClick={() => setShowLogin("menu")} style={{ display: "flex", alignItems: "center", gap: 6, minHeight: 44, padding: "0 14px", borderRadius: 22, border: `1px solid ${C.line}`, background: C.card, cursor: "pointer", color: C.text, fontSize: 14, fontWeight: 600 }}>
+              <button onClick={() => setShowLogin("menu")} style={{ display: "flex", alignItems: "center", gap: 6, minHeight: 44, padding: "0 14px", borderRadius: 4, border: `3px solid ${TINTA}`, background: PAPEL, cursor: "pointer", color: C.text, fontSize: 14, fontWeight: 700 }}>
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 4-6 8-6s8 2 8 6" /></svg>
                 Iniciar sesión
               </button>
             )}
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 16px", background: tienda.abierto ? C.greenSoft : C.amberSoft, color: tienda.abierto ? "#1f5c3b" : C.amberText, fontSize: 13, fontWeight: 600 }}>
-            <span style={{ width: 8, height: 8, borderRadius: 4, background: tienda.abierto ? C.green : "#c98500", flexShrink: 0 }} />
+          <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 16px", background: tienda.abierto ? C.green : C.amberSoft, color: tienda.abierto ? PAPEL : C.amberText, fontSize: 13, fontWeight: 700 }}>
+            <span className="redondo" style={{ width: 9, height: 9, borderRadius: 5, background: tienda.abierto ? MAIZ : "#c98500", flexShrink: 0 }} />
             {tienda.texto}
           </div>
         </header>
@@ -1033,6 +1082,7 @@ export default function PedirPage() {
             onRepetir={repetir}
             onMisDatos={() => setShowLogin("menu")}
             onSalir={async () => { await salir(); setVista("inicio"); }}
+            rastreo={rastreo}
           />
         ) : vista === "carrito" ? (
           <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 16 }}>
@@ -1152,9 +1202,9 @@ export default function PedirPage() {
                     </div>
                   )}
                   {pagosZona.map((x) => (
-                    <button key={x.id} onClick={() => setPago(x.id)} style={{ ...chip(pago === x.id), minHeight: 58, borderRadius: 14, textAlign: "left", padding: "8px 14px", display: "flex", flexDirection: "column", justifyContent: "center" }}>
+                    <button key={x.id} onClick={() => setPago(x.id)} style={{ ...chip(pago === x.id), minHeight: 58, borderRadius: 14, textAlign: "left", padding: "8px 14px", display: "flex", flexDirection: "column", justifyContent: "center", whiteSpace: "normal" }}>
                       <span style={{ fontWeight: 700 }}>{x.label}</span>
-                      <span style={{ fontSize: 12, color: C.muted, fontWeight: 400 }}>{x.sub}</span>
+                      <span style={{ fontSize: 12, color: pago === x.id ? "rgba(255,248,231,0.9)" : C.muted, fontWeight: 500 }}>{x.sub}</span>
                     </button>
                   ))}
                 </div>
@@ -1207,13 +1257,16 @@ export default function PedirPage() {
             onRepetir={repetir}
             chip={chip}
             h2={h2}
+            kilosBolsa={kilosBolsa}
+            rastreo={rastreo}
+            onVerRastreo={() => { setVista("cuenta"); window.scrollTo(0, 0); }}
           />
         )}
 
         {/* Barra inferior */}
         {vista !== "listo" && !loading && (
           <div style={{ position: "fixed", left: 0, right: 0, bottom: 0, zIndex: 30 }}>
-            <div style={{ maxWidth: 560, margin: "0 auto", background: C.soft, borderTop: `1px solid ${C.line}`, padding: "10px 16px calc(10px + env(safe-area-inset-bottom))", display: "flex", flexDirection: "column", gap: 8 }}>
+            <div style={{ maxWidth: 560, margin: "0 auto", background: TINTA, borderTop: `3px solid ${MAIZ}`, padding: "10px 16px calc(10px + env(safe-area-inset-bottom))", display: "flex", flexDirection: "column", gap: 8 }}>
               {vista === "carrito" ? (
                 cart.length > 0 && (
                   <button onClick={confirmar} disabled={enviando} style={{ ...btnPrimario, opacity: enviando ? 0.6 : 1 }}>
@@ -1224,7 +1277,7 @@ export default function PedirPage() {
                 piezasCarrito > 0 && (
                   <button onClick={() => { setVista("carrito"); window.scrollTo(0, 0); }} style={{ ...btnPrimario, display: "flex", justifyContent: "space-between", alignItems: "center", padding: "0 20px" }}>
                     <span>Ver mi pedido · {piezasCarrito}</span>
-                    <span>aprox. {dinero(totalCarrito)}</span>
+                    <span style={{ fontFamily: TICKET, fontWeight: 700, fontSize: 17, color: "#bff0c9", background: "#0f2a18", border: "2px solid #000", padding: "3px 8px" }}>{dinero(totalCarrito)}</span>
                   </button>
                 )
               )}
@@ -1247,7 +1300,7 @@ export default function PedirPage() {
                         } else setVista(id);
                         window.scrollTo(0, 0);
                       }}
-                      style={{ minHeight: 44, border: 0, background: "none", color: activo ? C.primary : C.muted, fontWeight: activo ? 800 : 500, fontSize: 13, cursor: "pointer" }}
+                      style={{ minHeight: 44, border: 0, background: "none", color: activo ? MAIZ : "rgba(255,248,231,0.78)", fontWeight: activo ? 800 : 600, fontSize: 13, cursor: "pointer", textDecoration: activo ? "underline" : "none", textUnderlineOffset: 5 }}
                     >
                       {label}
                     </button>
@@ -1298,7 +1351,7 @@ export default function PedirPage() {
 
 // ───────────────────────── piezas ─────────────────────────
 
-const inputStyle: React.CSSProperties = { minHeight: 50, borderRadius: 12, border: `1px solid ${C.line}`, padding: "0 14px", fontSize: 16, background: "#fff", color: C.text, fontFamily: "inherit", width: "100%", boxSizing: "border-box" };
+const inputStyle: React.CSSProperties = { minHeight: 50, borderRadius: 4, border: `2px solid ${TINTA}`, padding: "0 14px", fontSize: 16, background: "#fff", color: C.text, fontFamily: "inherit", width: "100%", boxSizing: "border-box" };
 const errorStyle: React.CSSProperties = { background: "#fdecea", color: "#8a1c12", borderRadius: 12, padding: "12px 14px", fontSize: 14, fontWeight: 600 };
 
 function Foto({ p, size, alto }: { p?: Product | null; size?: number; alto?: number }) {
@@ -1340,33 +1393,56 @@ type InicioProps = {
   onRepetir: (o: OrderRow) => void;
   chip: (on: boolean) => React.CSSProperties;
   h2: React.CSSProperties;
+  kilosBolsa: number;
+  rastreo: PedidoRastreo | null;
+  onVerRastreo: () => void;
 };
 
 function Inicio(props: InicioProps) {
-  const { nombre, logged, ultimoPedido, pedidosParaLealtad, tocaRegalo, faltaLealtad, avanceLealtad, paquetes, categorias, categoria, setCategoria, busqueda, setBusqueda, buscarRef, lista, masPedidos, precio, prod, onAgregarPaquete, onAgregar, onDetalle, onRepetir, chip, h2 } = props;
+  const { nombre, logged, ultimoPedido, pedidosParaLealtad, tocaRegalo, faltaLealtad, avanceLealtad, paquetes, categorias, categoria, setCategoria, busqueda, setBusqueda, buscarRef, lista, masPedidos, precio, prod, onAgregarPaquete, onAgregar, onDetalle, onRepetir, chip, h2, kilosBolsa, rastreo, onVerRastreo } = props;
   const [agregado, setAgregado] = useState<string | null>(null);
   const avisar = (k: string) => { setAgregado(k); setTimeout(() => setAgregado((a) => (a === k ? null : a)), 1200); };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 20, padding: "16px 16px 0" }}>
-      {logged && nombre && <div style={{ fontSize: 26, fontWeight: 800 }}>Hola, {nombre}</div>}
+    <div style={{ display: "flex", flexDirection: "column", gap: 20, padding: "0 16px 0" }}>
+      {/* Portada: el rótulo y la basculita que va sumando los kilos de la bolsa */}
+      <div style={{ margin: "0 -16px", background: MAIZ, borderBottom: `3px solid ${TINTA}`, padding: "18px 16px 20px", display: "grid", gridTemplateColumns: "1fr 112px", gap: 8, alignItems: "end" }}>
+        <div>
+          <h1 style={{ margin: 0, fontSize: 32, color: C.primary, textShadow: `2px 2px 0 ${PAPEL}` }}>{logged && nombre ? `Hola, ${nombre}.` : "¿Qué se va a asar hoy?"}</h1>
+          <div style={{ marginTop: 8, fontSize: 14, fontWeight: 600, maxWidth: 260 }}>{logged && nombre ? "¿Qué se va a asar hoy? Arma tu pedido y te lo llevamos." : "Arma tu pedido y pasa por él ya listo, o te lo llevamos."}</div>
+        </div>
+        <div aria-hidden="true" style={{ position: "relative", height: 104 }}>
+          <svg viewBox="0 0 140 70" style={{ position: "absolute", left: "50%", top: 0, width: 70, marginLeft: -35 }}>
+            <path d="M22 34c0-16 22-26 50-26s46 8 46 24-20 26-50 26S22 50 22 34z" fill="#B3372B" stroke={TINTA} strokeWidth="4" />
+            <path d="M36 34c2-10 16-16 34-16 20 0 34 5 34 14" fill="none" stroke={PAPEL} strokeWidth="5" strokeLinecap="round" />
+            <ellipse cx="62" cy="38" rx="12" ry="7" fill="#F3B3A6" stroke={TINTA} strokeWidth="3" />
+          </svg>
+          <div className="redondo" style={{ position: "absolute", left: 4, right: 4, top: 26, height: 20, background: "linear-gradient(#f4f4f4,#b9b9b9)", border: `3px solid ${TINTA}` }} />
+          <div style={{ position: "absolute", left: "50%", top: 44, width: 10, height: 14, marginLeft: -5, background: "#8d8d8d", border: `3px solid ${TINTA}` }} />
+          <div style={{ position: "absolute", left: 10, right: 10, bottom: 0, height: 50, background: C.primary, border: `3px solid ${TINTA}`, display: "grid", placeItems: "center" }}>
+            <b style={{ fontFamily: TICKET, fontSize: 17, color: "#bff0c9", background: "#0f2a18", padding: "2px 8px", border: `2px solid ${TINTA}` }}>{kilosBolsa.toFixed(1)} kg</b>
+          </div>
+        </div>
+      </div>
+
+      {rastreo && <AvisoRastreo pedido={rastreo} onVer={onVerRastreo} />}
 
       {logged && ultimoPedido && (ultimoPedido.order_items || []).some((it) => Number(it.price || 0) > 0) && (
-        <div style={{ background: C.card, border: `2px solid ${C.primary}`, borderRadius: 16, padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
-          <div style={{ fontSize: 12, letterSpacing: "0.08em", textTransform: "uppercase", color: C.primary, fontWeight: 800 }}>Tu pedido de siempre</div>
+        <div style={{ ...rotulo(C.card, C.text), padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
+          <div style={{ fontFamily: SLAB, fontSize: 20, lineHeight: 1.05, color: C.primary }}>Tu pedido de siempre</div>
           <div style={{ fontSize: 15, lineHeight: 1.6 }}>
             {(ultimoPedido.order_items || []).filter((it) => Number(it.price || 0) > 0 && it.product !== ENVIO_PRODUCTO).slice(0, 5).map((it, i) => (
               <div key={i}>{it.is_fixed_price_piece ? `${it.quantity || 1} pza` : kgTexto(Number(it.kilos || 0))} {it.product}</div>
             ))}
           </div>
-          <button onClick={() => onRepetir(ultimoPedido)} style={{ minHeight: 52, borderRadius: 26, border: 0, background: C.primary, color: "#fff", fontWeight: 800, fontSize: 15, cursor: "pointer" }}>Pedir igual</button>
+          <button onClick={() => onRepetir(ultimoPedido)} style={{ minHeight: 52, ...rotulo(C.primary, PAPEL), boxShadow: `3px 3px 0 ${TINTA}`, fontWeight: 800, fontSize: 15, cursor: "pointer" }}>Pedir igual</button>
         </div>
       )}
 
       {!logged && (
-        <div style={{ background: C.primary, color: "#fbf8f3", borderRadius: 16, padding: 18, display: "flex", flexDirection: "column", gap: 6 }}>
-          <div style={{ fontSize: 12, letterSpacing: "0.08em", textTransform: "uppercase", opacity: 0.85 }}>Solo en tu primer pedido por la app</div>
-          <div style={{ fontSize: 26, fontWeight: 900, lineHeight: 1.1 }}>½ kilo de pastor de regalo</div>
+        <div style={{ background: C.primary, color: PAPEL, border: `3px solid ${TINTA}`, borderRadius: 4, padding: 16, display: "flex", flexDirection: "column", gap: 4 }}>
+          <div style={{ fontSize: 12, fontWeight: 700, opacity: 0.9 }}>Solo en tu primer pedido por la app</div>
+          <div style={{ fontFamily: SLAB, fontSize: 25, lineHeight: 1.05, color: MAIZ }}>½ kilo de pastor de regalo</div>
           <div style={{ fontSize: 14, opacity: 0.92 }}>En compras desde ${MINIMO_REGALO} lo agregamos gratis a tu bolsa. Envío gratis.</div>
         </div>
       )}
@@ -1377,7 +1453,7 @@ function Inicio(props: InicioProps) {
         onChange={(e) => setBusqueda(e.target.value)}
         placeholder="Buscar: arrachera, bistec, chorizo…"
         aria-label="Buscar producto"
-        style={{ ...inputStyle, borderRadius: 25 }}
+        style={{ ...inputStyle, border: `3px solid ${TINTA}`, fontWeight: 600 }}
       />
 
       <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 4, margin: "0 -16px", padding: "0 16px 4px" }}>
@@ -1398,6 +1474,32 @@ function Inicio(props: InicioProps) {
       ) : (
         <>
           {/* Primero lo que la gente ya conoce y pide; los paquetes van después */}
+          {masPedidos.filter((p) => p.image_url && !agotadoHoy(p)).length >= 3 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <h2 style={h2}>Lo que más se llevan</h2>
+              <div className="riel-tp" style={{ display: "flex", gap: 12, overflowX: "auto", margin: "0 -16px", padding: "2px 16px 8px", scrollSnapType: "x mandatory" }}>
+                {masPedidos.filter((p) => p.image_url && !agotadoHoy(p)).slice(0, 8).map((p) => {
+                  const fijo = esFijo(p);
+                  const ya = agregado === `riel-${p.id}`;
+                  return (
+                    <div key={p.id} style={{ flex: "none", width: 168, scrollSnapAlign: "start", ...rotulo(C.card, C.text), display: "flex", flexDirection: "column", overflow: "hidden" }}>
+                      <button onClick={() => onDetalle(p)} aria-label={`Ver ${p.name}`} style={{ border: 0, padding: 0, background: "none", cursor: "pointer", borderBottom: `3px solid ${TINTA}`, display: "block" }}>
+                        <Foto p={p} alto={112} />
+                      </button>
+                      <div style={{ padding: "9px 10px 10px", display: "flex", flexDirection: "column", gap: 6, flex: 1 }}>
+                        <div style={{ fontFamily: SLAB, fontSize: 17, lineHeight: 1.05, color: C.primary }}>{p.name}</div>
+                        <div style={{ fontFamily: TICKET, fontWeight: 700, fontSize: 16 }}>{dinero(precio(p))} <span style={{ fontFamily: "inherit", fontSize: 11, opacity: 0.7 }}>{fijo ? "la pieza" : "el kilo"}</span></div>
+                        <button onClick={() => { onAgregar(p.name, fijo ? 1 : 0.5); avisar(`riel-${p.id}`); }} style={{ marginTop: "auto", minHeight: 40, background: ya ? C.green : MAIZ, color: ya ? PAPEL : TINTA, border: `3px solid ${TINTA}`, borderRadius: 4, boxShadow: `3px 3px 0 ${TINTA}`, fontWeight: 800, fontSize: 14, cursor: "pointer" }}>
+                          {ya ? "✓ Agregado" : fijo ? "+ 1 pieza" : "+ medio kilo"}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {masPedidos.length > 0 && (
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               <h2 style={h2}>Lo más pedido en Ezequiel Montes</h2>
@@ -1471,17 +1573,17 @@ function Renglon({ p, precio, onDetalle, onAgregar, agregado }: { p: Product; pr
     setOtro("");
   };
   const boton = (label: string, q: number) => (
-    <button key={label} disabled={agotado} onClick={() => onAgregar(q)} style={{ flex: 1, minHeight: 40, borderRadius: 20, border: `1px solid ${C.line}`, background: C.soft, fontSize: 13, fontWeight: 700, color: C.text, cursor: agotado ? "not-allowed" : "pointer" }}>{label}</button>
+    <button key={label} disabled={agotado} onClick={() => onAgregar(q)} style={{ flex: 1, minHeight: 40, borderRadius: 4, border: `2px solid ${TINTA}`, background: MAIZ, fontSize: 13, fontWeight: 800, color: TINTA, cursor: agotado ? "not-allowed" : "pointer" }}>{label}</button>
   );
   return (
-    <div style={{ background: C.card, borderRadius: 14, border: `1px solid ${agregado ? C.green : C.line}`, padding: 10, display: "flex", gap: 12, alignItems: "center", opacity: agotado ? 0.55 : 1 }}>
+    <div style={{ background: C.card, borderRadius: 4, border: `3px solid ${agregado ? C.green : TINTA}`, padding: 8, display: "flex", gap: 12, alignItems: "center", opacity: agotado ? 0.55 : 1 }}>
       <button onClick={() => { if (!agotado) onDetalle(p); }} style={{ border: 0, padding: 0, background: "none", cursor: "pointer" }} aria-label={`Ver ${p.name}`}>
         <Foto p={p} size={76} />
       </button>
       <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 6 }}>
         <button onClick={() => { if (!agotado) onDetalle(p); }} style={{ border: 0, padding: 0, background: "none", textAlign: "left", cursor: "pointer", color: C.text, display: "flex", justifyContent: "space-between", gap: 8 }}>
           <span style={{ fontWeight: 800, fontSize: 15 }}>{p.name}</span>
-          <span style={{ fontSize: 14, color: C.muted, whiteSpace: "nowrap" }}>{dinero(precio)}{fijo ? "" : "/kg"}</span>
+          <span style={{ fontFamily: TICKET, fontWeight: 700, fontSize: 14, whiteSpace: "nowrap" }}>{dinero(precio)}{fijo ? "" : "/kg"}</span>
         </button>
         {!agotado && esSobre(p) && (
           <div style={{ alignSelf: "flex-start", fontSize: 12, fontWeight: 800, color: C.amberText, background: C.amberSoft, border: `1px solid ${C.amberLine}`, borderRadius: 10, padding: "2px 8px" }}>
@@ -1513,7 +1615,7 @@ function Renglon({ p, precio, onDetalle, onAgregar, agregado }: { p: Product; pr
             <div style={{ display: "flex", gap: 6 }}>
               {fijo ? [boton("+1 pieza", 1)] : [boton("½ kg", 0.5), boton("1 kg", 1), boton("2 kg", 2)]}
               {!fijo && (
-                <button onClick={() => setConMonto(true)} aria-label="Pedir por monto en pesos" style={{ flex: 1, minHeight: 40, borderRadius: 20, border: `1px solid ${C.line}`, background: C.soft, fontSize: 13, fontWeight: 800, color: C.text, cursor: "pointer" }}>$ Monto</button>
+                <button onClick={() => setConMonto(true)} aria-label="Pedir por monto en pesos" style={{ flex: 1, minHeight: 40, borderRadius: 4, border: `2px solid ${TINTA}`, background: PAPEL, fontSize: 13, fontWeight: 800, color: C.text, cursor: "pointer" }}>$ Monto</button>
               )}
             </div>
           )
@@ -2016,7 +2118,7 @@ function origenPedido(s: string | null) {
   return "En tienda";
 }
 
-function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir }: { customerId: string | null; aviso: string; onEntrar: () => void; onRepetir: (o: OrderRow) => void; onMisDatos: () => void; onSalir: () => void }) {
+function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir, rastreo }: { rastreo?: PedidoRastreo | null; customerId: string | null; aviso: string; onEntrar: () => void; onRepetir: (o: OrderRow) => void; onMisDatos: () => void; onSalir: () => void }) {
   const supabase = getSupabaseClient();
   const [cargando, setCargando] = useState(true);
   const [info, setInfo] = useState<{ nombre: string; credito: boolean; limite: number; dias: number; puntos: number; tipo: string }>({ nombre: "", credito: false, limite: 0, dias: 0, puntos: 0, tipo: "menudeo" });
@@ -2417,6 +2519,8 @@ function MiCuenta({ customerId, aviso, onEntrar, onRepetir, onMisDatos, onSalir 
         <h1 style={{ margin: 0, fontSize: 24, fontWeight: 800 }}>Hola{info.nombre ? `, ${info.nombre.split(" ")[0]}` : ""}</h1>
         <div style={{ color: C.muted, fontSize: 14 }}>{info.nombre}{info.tipo === "mayoreo" ? " · Cliente de mayoreo" : ""}</div>
       </div>
+
+      {rastreo && <RastreoPedido pedido={rastreo} />}
 
       {/* Primero: crear contraseña (no bloquea; puede seguir entrando con código) */}
       {tieneClave === false && !claveDespues && (
