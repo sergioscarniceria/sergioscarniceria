@@ -5,7 +5,7 @@
 // que importa (precios, botones, horario) depende de GSAP.
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Alfa_Slab_One, Archivo, Courier_Prime } from "next/font/google";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
@@ -62,6 +62,12 @@ const RECETAS = [
     pasos: ["Mezcla todos los ingredientes del marinado.", "Deja reposar la carne al menos 1 hora.", "Asa a fuego medio hasta que tome buen color.", "Rebana y sirve con frijoles o guacamole."],
   },
 ];
+
+// Los dibujos de la charola se pintan una sola vez. Si React los volviera a
+// pintar, la animación se quedaría moviendo dibujos que ya no están en pantalla.
+const Charola = memo(function Charola() {
+  return <div className="cortes" id="lp-plato" dangerouslySetInnerHTML={{ __html: CORTES_SVG }} />;
+});
 
 const pesos = (n: number) => "$" + n.toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -140,12 +146,14 @@ export default function LandingPublica() {
     const el = raiz.current;
     if (!el) return;
     const q = <T extends Element = HTMLElement>(sel: string) => el.querySelector<T>(sel);
-    const dibujos = Array.from(el.querySelectorAll<SVGSVGElement>("#lp-plato svg"));
+    // Se buscan en el momento, nunca se guardan: así siempre son los que están en pantalla
+    const losDibujos = () => Array.from(el.querySelectorAll<SVGSVGElement>("#lp-plato svg"));
     let actual = -1;
 
     function pesa(i: number, animar: boolean) {
       const h = HERO[i];
       const precio = preciosRef.current[h.producto] ?? h.precio;
+      const dibujos = losDibujos();
       const nom = q("#lp-hNom"), pre = q("#lp-hPre"), kgEl = q("#lp-hKg"), impEl = q("#lp-hImp");
       if (!nom || !pre || !kgEl || !impEl) return;
       nom.textContent = h.nom;
@@ -186,7 +194,7 @@ export default function LandingPublica() {
 
       // La báscula del inicio va pesando un corte tras otro
       let i = 0;
-      dibujos.forEach((d) => d.classList.remove("ver"));
+      losDibujos().forEach((d) => d.classList.remove("ver"));
       const arranque = gsap.delayedCall(0.9, () => pesa(0, true));
       const reloj = window.setInterval(() => { if (document.hidden) return; i = (i + 1) % HERO.length; pesa(i, true); }, 4200);
 
@@ -248,7 +256,7 @@ export default function LandingPublica() {
           <div className="bascula" aria-hidden="true">
             <div className="charola">
               <div className="fondo" />
-              <div className="cortes" id="lp-plato" dangerouslySetInnerHTML={{ __html: CORTES_SVG }} />
+              <Charola />
             </div>
             <div className="poste" />
             <div className="caja">
